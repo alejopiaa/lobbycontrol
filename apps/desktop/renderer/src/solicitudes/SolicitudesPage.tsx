@@ -50,6 +50,7 @@ import {
   type SolicitudesFilterState,
 } from "./solicitudes-filters";
 
+/** Modo operativo de la tabla de solicitudes (`solicitudes` generales o `por-publicar`). */
 export type SolicitudesTabMode = "solicitudes" | "por-publicar";
 
 const STATUS_OPTIONS = [
@@ -83,21 +84,32 @@ function publicFailure(caught: unknown): ApplicationError {
       );
 }
 
+/** Propiedades de {@link SolicitudesTabContent} en modo autónomo o controlado por pestañas. */
 export interface SolicitudesTabContentProps {
+  /** Alterna columnas, fechas evaluadas y filtro implícito de pendientes de publicación. */
   readonly mode?: SolicitudesTabMode | undefined;
   readonly service?: SolicitudesApplicationService | undefined;
   readonly initialStatus?: string | undefined;
   readonly initialFolio?: string | undefined;
+  /** Sujeto activo cruzado recibido desde el contenedor para filtrar relaciones. */
   readonly relatedFilter?: string | undefined;
+  /** Estado de filtros elevado al contenedor padre cuando se comparte entre pestañas. */
   readonly externalFilterState?: UseQueryFiltersResult<SolicitudesFilterState> | undefined;
+  /** Página controlada externamente para preservar paginación al cambiar de pestaña. */
   readonly controlledPage?: number | undefined;
   readonly onControlledPageChange?: ((page: number) => void) | undefined;
   readonly onClearExternalFilters?: (() => void) | undefined;
   readonly onSelectRelated?: ((label: string) => void) | undefined;
   readonly onTotalChange?: ((total: number) => void) | undefined;
+  /** Salta hacia la pestaña de publicadas filtrando por el folio indicado. */
   readonly onOpenPublicadaFolio?: ((folio: string) => void) | undefined;
 }
 
+/**
+ * Vista tabular paginada con inspector lateral y exportación Excel/PDF para solicitudes o pendientes de publicación.
+ *
+ * @param props - Modo de operación, filtros locales o externos y callbacks de navegación.
+ */
 export function SolicitudesTabContent({
   controlledPage,
   externalFilterState,
@@ -145,6 +157,7 @@ export function SolicitudesTabContent({
 
   const requestVersion = useRef(0);
   const detailTrigger = useRef<HTMLButtonElement | null>(null);
+  // Almacena el callback en ref para evitar re-disparar consultas cuando el padre recrea su función.
   const onTotalChangeRef = useRef(onTotalChange);
   useEffect(() => {
     onTotalChangeRef.current = onTotalChange;
@@ -191,6 +204,7 @@ export function SolicitudesTabContent({
   ]);
 
   const load = useCallback(async () => {
+    // Marca la generación actual de consulta para ignorar respuestas tardías al cambiar filtros.
     const version = ++requestVersion.current;
     setLoading(true);
     setError(null);
@@ -445,6 +459,7 @@ export function SolicitudesTabContent({
   const hasDetail = Boolean(selected);
 
   const columns = useMemo<ReadonlyArray<EditorialColumnDef<SolicitudListItem>>>(() => {
+    // Oculta materia y ajusta ancho de columnas cuando el inspector lateral ocupa espacio horizontal.
     const personWidthClass = !hasDetail ? "lg:w-44 xl:w-56" : undefined;
     return [
       {
@@ -628,6 +643,12 @@ export function SolicitudesTabContent({
   );
 }
 
+/**
+ * Página independiente de solicitudes de audiencia con estado local.
+ *
+ * @param props - Propiedades de la página.
+ * @param props.service - Servicio opcional inyectado para pruebas.
+ */
 export function SolicitudesPage({
   service,
 }: {

@@ -60,6 +60,7 @@ const UNICODE_ASCII_FALLBACK = new Map<number, string>([
   [0x202f, " "],
 ]);
 
+// Convierte texto UTF-8 a bytes WinAnsi (Helvetica Type1), degradando glifos sin soporte al equivalente ASCII.
 function normalizeToWinAnsiBytes(raw: string): number[] {
   const cleaned = raw.normalize("NFC").replace(/[\r\n\t]+/g, " ");
   const bytes: number[] = [];
@@ -105,6 +106,7 @@ function escapePdfText(text: string): string {
   return out;
 }
 
+// Métricas heurísticas en milésimas de em para estimar anchos de Helvetica sin rasterizador externo.
 function charWidthThousandths(ch: string, bold: boolean): number {
   const base = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const c = base[0] ?? " ";
@@ -455,6 +457,7 @@ function resolveSecondaryLineStyle(
   return { font: "F1", color: TEXT_MUTED, size: 6.7 };
 }
 
+// Separa columnas de texto extenso a una fila de detalle inferior cuando la tabla supera 5 columnas.
 function splitSectionColumns(section: PdfSectionInput): {
   readonly mainIndices: readonly number[];
   readonly detailIndices: readonly number[];
@@ -626,6 +629,12 @@ function computeColumnWidths(section: PdfSectionInput, availableWidth: number): 
   });
 }
 
+/**
+ * Renderiza un documento PDF 1.4 etiquetado (`/StructTreeRoot` + `/ParentTree`) a partir de un modelo tabular.
+ *
+ * @param model - Título, metadatos, resumen KPI y secciones tabulares sanitizadas.
+ * @returns Buffer binario listo para escribir en disco con tabla xref y streams PDF válidos.
+ */
 export function renderStructuredPdfBuffer(model: PdfDocumentModelInput): Buffer {
   const pageWidth = 612;
   const pageHeight = 792;

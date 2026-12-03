@@ -90,7 +90,16 @@ import type {
   ViajeListPage,
 } from "@lobbycontrol/contracts";
 
+/** Error de aplicación tipado propagado desde la capa de servicios hacia la UI. */
 export class ApplicationError extends Error {
+  /**
+   * Construye un error controlado con código público, bandera de reintento y trazabilidad.
+   *
+   * @param code - Código máquina identificador de la falla.
+   * @param message - Mensaje legible para presentar en interfaz.
+   * @param retryable - Indica si el usuario puede reintentar la operación de forma segura.
+   * @param correlationId - Identificador de correlación para diagnóstico en registros.
+   */
   public constructor(
     public readonly code: string,
     message: string,
@@ -102,6 +111,7 @@ export class ApplicationError extends Error {
   }
 }
 
+/** Puerto de comunicación de autenticación, directorio y representaciones. */
 export interface SessionGateway {
   readonly login: (requestId: string) => Promise<ResultEnvelope<SessionView>>;
   readonly logout: () => Promise<ResultEnvelope<OperationReceipt>>;
@@ -115,11 +125,13 @@ export interface SessionGateway {
   readonly cancel: (requestId: string) => Promise<ResultEnvelope<CancelOperationOutput>>;
 }
 
+/** Estado inicial devuelto al arrancar la aplicación con directorio y sesión vigente. */
 export interface SessionBootstrap {
   readonly directory: IdentityDirectoryStatus;
   readonly session: SessionView | null;
 }
 
+// Convierte los sobres fallidos del contrato IPC en excepciones tipadas para los hooks React.
 function unwrap<T>(result: ResultEnvelope<T>): T {
   if (result.ok) return result.data;
   throw new ApplicationError(
@@ -130,6 +142,7 @@ function unwrap<T>(result: ResultEnvelope<T>): T {
   );
 }
 
+/** Servicio de aplicación para arranque de sesión, acceso SSO, renovación y cambio de representación. */
 export class SessionApplicationService {
   public constructor(private readonly gateway: SessionGateway) {}
 
@@ -172,6 +185,7 @@ export class SessionApplicationService {
   }
 }
 
+/** Puerto de lectura de métricas, analítica y catálogo del tablero principal. */
 export interface DashboardGateway {
   readonly summary: () => Promise<ResultEnvelope<DashboardSummary>>;
   readonly analytics?: (
@@ -180,6 +194,7 @@ export interface DashboardGateway {
   readonly catalog?: () => Promise<ResultEnvelope<DashboardFilterCatalog>>;
 }
 
+/** Servicio de aplicación para consultas agregadas y catálogos compartidos del tablero. */
 export class DashboardApplicationService {
   public constructor(private readonly gateway: DashboardGateway) {}
 
@@ -207,9 +222,11 @@ export class DashboardApplicationService {
   }
 }
 
+/** Puerto de consulta paginada para donativos. */
 export interface DonativosGateway {
   readonly list: (input: DonativoListInput) => Promise<ResultEnvelope<DonativoListPage>>;
 }
+/** Servicio de aplicación para el listado de donativos. */
 export class DonativosApplicationService {
   public constructor(private readonly gateway: DonativosGateway) {}
   public async list(input: DonativoListInput): Promise<DonativoListPage> {
@@ -217,6 +234,7 @@ export class DonativosApplicationService {
   }
 }
 
+/** Puerto de consulta para directorio e incorporaciones de sujetos pasivos. */
 export interface SujetosPasivosGateway {
   readonly list: (input: SujetoPasivoListInput) => Promise<ResultEnvelope<SujetoPasivoListPage>>;
   readonly listIncorporaciones?: (
@@ -230,6 +248,7 @@ function unavailableCorrelationId(): string {
     : "local-unavailable";
 }
 
+/** Servicio de aplicación para directorio e incorporaciones de sujetos pasivos. */
 export class SujetosPasivosApplicationService {
   public constructor(private readonly gateway: SujetosPasivosGateway) {}
   public async list(input: SujetoPasivoListInput): Promise<SujetoPasivoListPage> {
@@ -250,6 +269,7 @@ export class SujetosPasivosApplicationService {
   }
 }
 
+/** Puerto de operaciones de lectura, mantención de catálogos y exportación en mesa de ayuda. */
 export interface HelpdeskGateway {
   readonly read: (input: HelpdeskReadInput) => Promise<ResultEnvelope<HelpdeskReadResult>>;
   readonly createEntry?: (
@@ -326,6 +346,7 @@ function requireGatewayMethod<TArgs extends readonly unknown[], TResult>(
   return method;
 }
 
+/** Servicio de aplicación de mesa de ayuda y sus operaciones auxiliares de archivo/correo. */
 export class HelpdeskApplicationService {
   public constructor(private readonly gateway: HelpdeskGateway) {}
   public async read(input: HelpdeskReadInput): Promise<HelpdeskReadResult> {
@@ -509,6 +530,7 @@ export class HelpdeskApplicationService {
   }
 }
 
+/** Puerto de administración del sistema, auditoría, sincronización y respaldos. */
 export interface AdminGateway {
   readonly read: (input: AdminReadInput) => Promise<ResultEnvelope<AdminReadResult>>;
   readonly createAudit?: (
@@ -558,11 +580,13 @@ export interface AdminGateway {
     input: SujetoPasivoSearchInput,
   ) => Promise<ResultEnvelope<SujetoPasivoSearchResult>>;
 }
+/** Instantánea agregada del estado de sincronización, historial y credencial de publicación. */
 export interface AdminOperationsSnapshot {
   readonly syncStatus: SynchronizationStatus;
   readonly syncHistory: SynchronizationHistoryPage;
   readonly credentialStatus: PublisherCredentialStatus;
 }
+/** Servicio de aplicación para administración de usuarios, auditorías, base de datos y sincronización. */
 export class AdminApplicationService {
   public constructor(private readonly gateway: AdminGateway) {}
   public async read(input: AdminReadInput): Promise<AdminReadResult> {
@@ -656,6 +680,7 @@ export class AdminApplicationService {
       if (credentialEnvelope.ok) {
         credentialStatus = credentialEnvelope.data;
       } else if (credentialEnvelope.error.code !== "PUBLISHER_FORBIDDEN") {
+        // Tolera PUBLISHER_FORBIDDEN cuando el usuario no es publicador para mantener operativo el resto del panel.
         unwrap(credentialEnvelope);
       }
     }
@@ -733,10 +758,12 @@ export class AdminApplicationService {
   }
 }
 
+/** Puerto de lectura de eventos agendados para la vista de calendario. */
 export interface CalendarGateway {
   readonly list: (input: CalendarEventsInput) => Promise<ResultEnvelope<CalendarEvents>>;
 }
 
+/** Servicio de aplicación para consultar eventos del calendario. */
 export class CalendarApplicationService {
   public constructor(private readonly gateway: CalendarGateway) {}
 
@@ -745,6 +772,7 @@ export class CalendarApplicationService {
   }
 }
 
+/** Puerto de consulta de solicitudes, conteos por pestaña y generación de artefactos. */
 export interface SolicitudesGateway {
   readonly list: (input: SolicitudListInput) => Promise<ResultEnvelope<SolicitudListPage>>;
   readonly tabCounts?: (
@@ -766,6 +794,7 @@ export interface SolicitudesGateway {
   readonly revealArtifact?: (artifactId: string) => Promise<ResultEnvelope<OperationReceipt>>;
 }
 
+/** Servicio de aplicación de solicitudes, conteos agregados y exportación de documentos. */
 export class SolicitudesApplicationService {
   public constructor(private readonly gateway: SolicitudesGateway) {}
 
@@ -773,10 +802,17 @@ export class SolicitudesApplicationService {
     return unwrap(await this.gateway.list(input));
   }
 
+  /**
+   * Obtiene los totales por pestaña usando el endpoint optimizado o consultas mínimas de respaldo.
+   *
+   * @param input - Filtros compartidos sin paginación.
+   * @returns Totales calculados para solicitudes, pendientes de publicación y tablero.
+   */
   public async tabCounts(input: SolicitudTabCountsInput): Promise<SolicitudTabCounts> {
     if (this.gateway.tabCounts) {
       return unwrap(await this.gateway.tabCounts(input));
     }
+    // Respaldo paralelo con limit=1 cuando un entorno o doble de pruebas no implementa tabCounts.
     const base: Omit<SolicitudListInput, "status"> = {
       ...input,
       page: 1,
@@ -853,10 +889,12 @@ export class SolicitudesApplicationService {
   }
 }
 
+/** Puerto de consulta paginada para audiencias publicadas. */
 export interface PublicadasGateway {
   readonly list: (input: PublicadaListInput) => Promise<ResultEnvelope<PublicadaListPage>>;
 }
 
+/** Servicio de aplicación para audiencias publicadas. */
 export class PublicadasApplicationService {
   public constructor(private readonly gateway: PublicadasGateway) {}
 
@@ -865,10 +903,12 @@ export class PublicadasApplicationService {
   }
 }
 
+/** Puerto de consulta paginada para el registro de viajes. */
 export interface ViajesGateway {
   readonly list: (input: ViajeListInput) => Promise<ResultEnvelope<ViajeListPage>>;
 }
 
+/** Servicio de aplicación para el módulo de viajes. */
 export class ViajesApplicationService {
   public constructor(private readonly gateway: ViajesGateway) {}
 
@@ -877,6 +917,7 @@ export class ViajesApplicationService {
   }
 }
 
+/** Puerto de gestión de alertas y correlativos RAP para reportes. */
 export interface AlertsGateway {
   readonly list: () => Promise<ResultEnvelope<AlertsListResult>>;
   readonly manage: (input: AlertsManageInput) => Promise<ResultEnvelope<OperationReceipt>>;
@@ -889,6 +930,7 @@ export interface AlertsGateway {
   ) => Promise<ResultEnvelope<ReportSequenceSetResult>>;
 }
 
+/** Servicio de aplicación para consultar/marcar alertas y administrar la secuencia de folios RAP. */
 export class AlertsApplicationService {
   public constructor(private readonly gateway: AlertsGateway) {}
 

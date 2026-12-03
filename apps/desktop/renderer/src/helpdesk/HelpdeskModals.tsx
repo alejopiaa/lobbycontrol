@@ -6,8 +6,11 @@ import type {
 import { Button, Input, Select, UniversalModalLayout } from "@lobbycontrol/ui";
 import type { FormEvent } from "react";
 
+/** Estado controlado del formulario de registro o edición de tickets de asistencia. */
 export interface EntryFormState {
+  /** Identificador del ticket en edición o `null` para alta nueva. */
   readonly id: string | null;
+  /** ETag optimista vigente del ticket para control de concurrencia `If-Match`. */
   readonly expectedEtag: string | null;
   readonly occurredAt: string;
   readonly channel: string;
@@ -16,16 +19,20 @@ export interface EntryFormState {
   readonly email: string;
   readonly phone: string;
   readonly category: string;
+  /** Folio de audiencia vinculado opcionalmente al ticket. */
   readonly lobbyFolio: string;
   readonly reason: string;
   readonly solution: string;
   readonly status: string;
   readonly represented: string;
+  /** Identificador de contacto enlazado o cadena vacía si no se vincula manualmente. */
   readonly contactId: string;
 }
 
+/** Estado controlado del formulario de creación o edición de contactos del directorio. */
 export interface ContactFormState {
   readonly id: string | null;
+  /** ETag optimista requerido al actualizar un contacto existente. */
   readonly expectedEtag: string | null;
   readonly name: string;
   readonly department: string;
@@ -34,15 +41,19 @@ export interface ContactFormState {
   readonly notes: string;
 }
 
+/** Estado controlado del formulario de categorías de asistencia. */
 export interface CategoryFormState {
   readonly id: string | null;
+  /** ETag optimista requerido al actualizar una categoría existente. */
   readonly expectedEtag: string | null;
   readonly name: string;
   readonly description: string;
 }
 
+/** Estado controlado del formulario de direcciones o unidades del catálogo. */
 export interface DepartmentFormState {
   readonly id: string | null;
+  /** ETag optimista requerido al actualizar una dirección existente. */
   readonly expectedEtag: string | null;
   readonly acronym: string;
   readonly name: string;
@@ -83,6 +94,12 @@ interface HelpdeskModalsProps {
   readonly submitting: boolean;
 }
 
+/**
+ * Agrupa los cinco modales de edición de mesa de ayuda: asistencia, contacto, fusión de duplicados,
+ * categoría y dirección.
+ *
+ * @param props - Estados controlados, catálogos vigentes y manejadores de envío/cierre.
+ */
 export function HelpdeskModals({
   categories,
   categoryForm,
@@ -183,6 +200,7 @@ export function HelpdeskModals({
                 value={entryForm.department}
               >
                 <option value="">Sin especificar</option>
+                {/* Conserva visible un valor histórico existente aunque ya no forme parte del catálogo activo. */}
                 {entryForm.department &&
                 !departments.some((dept) => dept.acronym === entryForm.department) ? (
                   <option value={entryForm.department}>{entryForm.department}</option>
@@ -405,6 +423,7 @@ export function HelpdeskModals({
               Cancelar
             </Button>
             <Button
+              // Impide fusionar un contacto consigo mismo cuando origen y destino coinciden.
               disabled={submitting || mergeSourceId === mergeTargetId}
               size="sm"
               type="submit"

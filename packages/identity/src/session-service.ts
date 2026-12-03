@@ -32,6 +32,7 @@ function viewOf(
   });
 }
 
+/** Coordina el estado autoritativo de sesión en memoria, login concurrente, renovación y cierre seguro. */
 export class CanonicalSessionService {
   private session: CanonicalSession | null = null;
   private activeLogin: {
@@ -39,6 +40,7 @@ export class CanonicalSessionService {
     readonly promise: Promise<SessionView>;
   } | null = null;
   private closing: Promise<void> | null = null;
+  // Incrementa en cada login o logout para invalidar autenticaciones en vuelo tras un cierre.
   private epoch = 0;
 
   public constructor(
@@ -47,10 +49,17 @@ export class CanonicalSessionService {
     private readonly publication: PublicationAuthorizer,
   ) {}
 
+  /** Devuelve la vista pública inmutable de la sesión actual o `null` si no hay usuario autenticado. */
   public getSession(): SessionView | null {
     return this.session?.view ?? null;
   }
 
+  /**
+   * Inicia un flujo de autenticación único garantizando exclusión mutua ante intentos concurrentes.
+   *
+   * @param signal - Señal opcional para abortar el acceso interactivo en progreso.
+   * @returns Vista de sesión autorizada con rol y permisos vigentes.
+   */
   public login(signal?: AbortSignal): Promise<SessionView> {
     if (this.activeLogin || this.closing || this.session) {
       return Promise.reject(
@@ -70,6 +79,12 @@ export class CanonicalSessionService {
     return promise;
   }
 
+  /**
+   * Renueva silenciosamente la expiración y reevalúa la capacidad de publicación de la sesión activa.
+   *
+   * @param signal - Señal de cancelación opcional.
+   * @returns Nueva marca ISO de expiración del token.
+   */
   public async refresh(signal?: AbortSignal): Promise<{ readonly expiresAt: string }> {
     const current = this.session;
     if (!current) throw new IdentityError("AUTH_SESSION_EXPIRED", "No existe una sesión activa.");
@@ -94,6 +109,7 @@ export class CanonicalSessionService {
       });
       return Object.freeze({ expiresAt: renewed.expiresAt });
     } catch (error) {
+      // Invalida la sesión local solo si requiere reautenticación explícita; preserva ante fallos transitorios de red.
       if (error instanceof IdentityError && error.code === "AUTH_REAUTH_REQUIRED")
         this.session = null;
       throw error;
@@ -102,6 +118,13 @@ export class CanonicalSessionService {
     }
   }
 
+  /**
+   * Obtiene un access token vigente e invoca `operation` verificando que la sesión no haya cambiado.
+   *
+   * @param signal - Señal de cancelación para adquisición de token y petición remota.
+   * @param operation - Callback que recibe el token Bearer mientras la sesión siga siendo la misma.
+   * @returns Resultado resuelto por `operation`.
+   */
   public async withAccessToken<T>(
     signal: AbortSignal,
     operation: (accessToken: string) => Promise<T>,
@@ -113,12 +136,19 @@ export class CanonicalSessionService {
       if (this.session !== current) throw new IdentityError("AUTH_CANCELLED", "La sesión cambió.");
       return await operation(token);
     } catch (error) {
+      // Invalida la sesión local solo si requiere reautenticación explícita; preserva ante fallos transitorios de red.
       if (error instanceof IdentityError && error.code === "AUTH_REAUTH_REQUIRED")
         this.session = null;
       throw error;
     }
   }
 
+  /**
+   * Cambia o limpia la representación activa dentro de los alcances permitidos para el usuario.
+   *
+   * @param target - Representación destino (`rut` y `name`) o `null` para volver a la identidad propia.
+   * @returns Nueva vista de sesión con autorización y permisos de publicación recalculados.
+   */
   public async switchRepresentation(
     target: { readonly rut: string; readonly name: string } | null,
   ): Promise<SessionView> {
@@ -141,6 +171,7 @@ export class CanonicalSessionService {
     return view;
   }
 
+  /** Recalcula el permiso de publicación de la sesión activa tras cambios en credenciales locales. */
   public async reevaluatePublication(): Promise<SessionView> {
     const current = this.session;
     if (!current) throw new IdentityError("AUTH_SESSION_EXPIRED", "No existe una sesión activa.");
@@ -153,6 +184,7 @@ export class CanonicalSessionService {
     return view;
   }
 
+  /** Lista las representaciones disponibles autorizadas para la cuenta autenticada. */
   public async listRepresentations(): Promise<readonly ActiveRepresentation[]> {
     const current = this.session;
     if (!current) throw new IdentityError("AUTH_SESSION_EXPIRED", "No existe una sesión activa.");
@@ -168,6 +200,7 @@ export class CanonicalSessionService {
     );
   }
 
+  /** Cierra la sesión actual, aborta un login en curso si existe y limpia la caché local de tokens. */
   public logout(): Promise<void> {
     if (this.closing) return this.closing;
     this.epoch += 1;

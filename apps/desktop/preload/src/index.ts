@@ -192,8 +192,11 @@ import {
 } from "@lobbycontrol/contracts";
 import { contextBridge, ipcRenderer } from "electron";
 
+/** Metadatos de plataforma y versiones de runtime expuestos al renderer mediante `window.desktopShell`. */
 export interface DesktopShellInfo {
+  /** Identificador del sistema operativo subyacente. */
   readonly platform: NodeJS.Platform;
+  /** Versiones exactas de Electron y Chromium del proceso en ejecución. */
   readonly versions: Readonly<{
     electron: string;
     chrome: string;
@@ -212,6 +215,7 @@ interface RuntimeSchema<T> {
   parse(value: unknown): T;
 }
 
+// Valida entrada y salida con esquemas Zod en ambos extremos del puente para impedir mensajes malformados.
 async function invokeOperation<TInput, TOutput>(
   operationId: OperationId,
   requestSchema: RuntimeSchema<RequestEnvelope<TInput>>,
@@ -228,6 +232,7 @@ async function invokeOperation<TInput, TOutput>(
   return resultSchema.parse(result);
 }
 
+/** Superficie IPC completa expuesta al renderer en `window.lobbyControl` con validación de entrada y salida. */
 export interface LobbyControlApi {
   readonly admin: Readonly<{
     read(input: AdminReadInput): Promise<ResultEnvelope<AdminReadResult>>;
@@ -1072,5 +1077,6 @@ const lobbyControl: LobbyControlApi = Object.freeze({
   }),
 });
 
+// Expone únicamente fachadas congeladas y tipadas; ipcRenderer nunca se expone al contexto web.
 contextBridge.exposeInMainWorld("desktopShell", desktopShell);
 contextBridge.exposeInMainWorld("lobbyControl", lobbyControl);

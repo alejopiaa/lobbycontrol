@@ -49,6 +49,8 @@ describe("dispatcher IPC", () => {
       { ...owner, isMainFrame: false },
       { ...owner, trustedSession: false },
       { ...owner, url: "https://example.invalid/" },
+      { ...owner, url: "app://usuario@lobbycontrol/index.html" },
+      { ...owner, url: "app://lobbycontrol:4312/index.html" },
     ]) {
       await expect(dispatch(caller, telemetryMessage())).resolves.toMatchObject({
         ok: false,

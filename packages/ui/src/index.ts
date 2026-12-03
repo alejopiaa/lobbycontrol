@@ -1,3 +1,4 @@
+/** Punto de entrada público de componentes, layouts y utilidades del paquete `@lobbycontrol/ui`. */
 export * from "./calendar.js";
 export * from "./chart.js";
 export * from "./command.js";

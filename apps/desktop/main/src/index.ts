@@ -40,6 +40,11 @@ function attachRendererCrashGuard(window: BrowserWindow): void {
   });
 }
 
+/**
+ * Retorna la ventana principal actualmente activa del shell si no fue cerrada.
+ *
+ * @returns Instancia de `BrowserWindow` principal o `null` si no existe.
+ */
 export function getMainWindow(): BrowserWindow | null {
   return mainWindow;
 }
@@ -81,6 +86,7 @@ function createMainWindow(): BrowserWindow {
 
 async function startDesktop(): Promise<void> {
   const rendererRoot = path.join(__dirname, "../renderer");
+  // Orden obligatorio: inicializa servicios y protocolo personalizado antes de crear la ventana.
   await initializeServices();
   registerAppProtocol(rendererRoot);
   registerIpcDispatcher();
@@ -88,6 +94,7 @@ async function startDesktop(): Promise<void> {
   mainWindow = createMainWindow();
 }
 
+// Permite aislar perfiles y datos locales en ejecuciones de prueba o multi-perfil mediante variable de entorno.
 const customUserDataDir = process.env.LOBBY_USER_DATA_DIR?.trim();
 if (customUserDataDir) {
   app.setPath("userData", path.resolve(customUserDataDir));

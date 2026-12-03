@@ -1,3 +1,4 @@
+/** Punto de entrada público de publicación firmada, transporte SharePoint, credenciales y sincronización. */
 export {
   isValidPublisherEmail,
   normalizePublisherEmail,

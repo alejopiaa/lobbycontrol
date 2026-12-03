@@ -296,6 +296,14 @@ function EventDossierFields({
   );
 }
 
+/**
+ * Vista de agenda operativa con modos mes, semana (lunes a viernes) y día,
+ * detección de solapamientos horarios y panel inspector sincronizado por selección.
+ *
+ * @param props - Propiedades opcionales de configuración inicial.
+ * @param props.service - Servicio de aplicación inyectable para pruebas o fuentes alternativas.
+ * @param props.initialDate - Fecha inicial de apertura en lugar de la fecha actual.
+ */
 export function CalendarPage({
   initialDate,
   service: suppliedService,
@@ -360,6 +368,7 @@ export function CalendarPage({
   );
 
   const load = useCallback(async () => {
+    // Descarta respuestas obsoletas si el usuario cambia de rango, vista o búsqueda antes de resolver IPC.
     const version = ++requestVersion.current;
     setLoading(true);
     setError(null);
@@ -485,6 +494,7 @@ export function CalendarPage({
   };
 
   const selectedDateIso = localDate(selectedDate);
+  // Resuelve el evento activo con fallback al siguiente evento futuro cuando no hay selección manual.
   const effectiveInspectorTarget = useMemo(() => {
     if (tab === "dia") {
       const dayEvents = byDate.get(selectedDateIso) ?? [];

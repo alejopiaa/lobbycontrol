@@ -1,23 +1,36 @@
+/** Clave canónica reservada para agrupar cargos asociados a comisiones evaluadoras. */
 export const EVALUATION_COMMITTEE_KEY = "__comisiones_evaluadoras__";
+/** Etiqueta legible asociada al grupo de comisiones evaluadoras. */
 export const EVALUATION_COMMITTEE_LABEL = "Comisiones Evaluadoras";
 
+/** Metadatos normalizados de unidad o rol derivados de una cadena de cargo. */
 export interface PositionDirectionInfo {
   readonly key: string;
   readonly label: string;
   readonly acronyms: readonly string[];
 }
 
+/** Opción de filtro para selectores de dirección o unidad con metadatos de búsqueda. */
 export interface DirectionCatalogOption {
   readonly value: string;
   readonly label: string;
+  /** Resumen con siglas principales y cantidad de variantes agrupadas. */
   readonly hint: string;
+  /** Cadena concatenada de siglas y variantes textuales para búsqueda incremental. */
   readonly keywords: string;
   readonly variantCount: number;
 }
 
 const STOPWORDS_FOR_ACRONYMS = new Set(["de", "del", "la", "las", "los", "y", "e", "en", "para"]);
+// Excluye marcadores de calidad entre paréntesis para no confundirlos con siglas de unidad.
 const IGNORED_PARENS_TOKENS = new Set(["S", "R", "I"]);
 
+/**
+ * Normaliza texto eliminando diacríticos, colapsando espacios y pasando a minúsculas.
+ *
+ * @param value - Cadena original.
+ * @returns Texto comparable insensible a tildes y mayúsculas.
+ */
 export function normalizeDirectionText(value: string): string {
   return value
     .normalize("NFD")
@@ -27,6 +40,12 @@ export function normalizeDirectionText(value: string): string {
     .trim();
 }
 
+/**
+ * Remueve el sufijo ` - Persona` cuando el campo de cargo incluye nombre de titular.
+ *
+ * @param rawPosition - Cadena cruda de cargo con posible sufijo separado por guion.
+ * @returns Prefijo correspondiente al cargo sin el segmento final de nombre.
+ */
 export function stripPersonFromPosition(rawPosition: string): string {
   const trimmed = rawPosition.trim();
   if (!trimmed) return "";
@@ -73,6 +92,7 @@ function deriveDirectionInitialism(label: string): string[] {
   return acronym.length >= 2 && acronym.length <= 8 ? [acronym] : [];
 }
 
+// Unifica variantes flexionadas de género bajo un mismo comodín para agrupar roles equivalentes.
 function neutralizeSpanishRoleToken(token: string): string {
   if (token.length <= 3) return token;
   if (/(?:ora|or)$/.test(token)) return token.replace(/(?:ora|or)$/, "or*");
@@ -93,6 +113,13 @@ function formatUnitDisplayCase(unit: string): string {
   return trimmed[0] ? `${trimmed[0].toUpperCase()}${trimmed.slice(1)}` : trimmed;
 }
 
+/**
+ * Determina si un cargo o código de proceso corresponde a una comisión evaluadora.
+ *
+ * @param rawPosition - Descripción textual del cargo.
+ * @param procurementCode - Código externo asociado a procesos de compra, si existe.
+ * @returns `true` si coincide con patrones numéricos o textuales de evaluación.
+ */
 export function isEvaluationCommitteePosition(
   rawPosition: string | null | undefined,
   procurementCode?: string | null | undefined,
@@ -112,6 +139,13 @@ export function isEvaluationCommitteePosition(
   );
 }
 
+/**
+ * Clasifica una cadena de cargo en una clave canónica de unidad/rol, etiqueta y siglas.
+ *
+ * @param rawPosition - Nombre crudo del cargo.
+ * @param procurementCode - Código opcional de licitación o proceso.
+ * @returns Metadatos de agrupación o `null` si la entrada está vacía o es `"no definido"`.
+ */
 export function classifyPositionDirection(
   rawPosition: string | null | undefined,
   procurementCode?: string | null | undefined,
@@ -241,6 +275,12 @@ export function classifyPositionDirection(
   };
 }
 
+/**
+ * Resuelve un texto libre o clave prefijada hacia su clave canónica de filtro de dirección.
+ *
+ * @param directionInput - Clave seleccionada (`dir:...`, `subdir:...`, etc.) o texto de búsqueda.
+ * @returns Clave normalizada lista para comparación contra cargos clasificados.
+ */
 export function resolveDirectionKeyFilter(directionInput: string): string {
   const trimmed = directionInput.trim();
   if (!trimmed) return "";
@@ -250,6 +290,12 @@ export function resolveDirectionKeyFilter(directionInput: string): string {
   return classifyPositionDirection(trimmed)?.key ?? normalizeDirectionText(trimmed);
 }
 
+/**
+ * Agrupa una lista cruda de cargos en opciones deduplicadas y ordenadas alfabéticamente.
+ *
+ * @param positions - Cadenas crudas de cargo provenientes del catálogo.
+ * @returns Opciones con etiqueta representativa, pista de conteo y palabras clave de búsqueda.
+ */
 export function buildDirectionCatalogOptions(
   positions: ReadonlyArray<string>,
 ): ReadonlyArray<DirectionCatalogOption> {
@@ -273,6 +319,7 @@ export function buildDirectionCatalogOptions(
       for (const acr of classified.acronyms) existing.acronyms.add(acr);
       existing.variants.add(trimmed);
       if (
+        // Prefiere la variante más concisa y con tildes como etiqueta canónica visible del grupo.
         classified.label.length < existing.label.length ||
         (/[áéíóúñÁÉÍÓÚÑ]/.test(classified.label) && !/[áéíóúñÁÉÍÓÚÑ]/.test(existing.label))
       ) {

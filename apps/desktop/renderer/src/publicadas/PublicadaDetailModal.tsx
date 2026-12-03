@@ -10,18 +10,33 @@ import {
   resolveComplianceTone,
 } from "../shared/status-semantics";
 
+/**
+ * Propiedades del modal de detalle para una audiencia publicada.
+ */
 export interface PublicadaDetailModalProps {
   readonly selected: PublicadaListItem | null;
   readonly onClose: () => void;
+  /** Referencia al disparador que recupera el foco al cerrar el modal. */
   readonly returnFocusRef: RefObject<HTMLButtonElement | null>;
+  /** Callback opcional para navegar hacia la solicitud de origen por su folio. */
   readonly onOpenSolicitudFolio?: ((folio: string) => void) | undefined;
+  /** Navega al registro anterior dentro de la vista paginada. */
   readonly onPrevious?: (() => void) | undefined;
+  /** Navega al registro siguiente dentro de la vista paginada. */
   readonly onNext?: (() => void) | undefined;
+  /** Indica si existe un registro previo disponible. */
   readonly hasPrevious?: boolean | undefined;
+  /** Indica si existe un registro siguiente disponible. */
   readonly hasNext?: boolean | undefined;
+  /** Etiqueta de posición actual dentro del conjunto listado. */
   readonly positionLabel?: string | undefined;
 }
 
+/**
+ * Modal de solo lectura con los metadatos de publicación y acceso al folio de origen.
+ *
+ * @param props - Propiedades de visualización y navegación del modal.
+ */
 export function PublicadaDetailModal({
   hasNext,
   hasPrevious,
@@ -48,6 +63,7 @@ export function PublicadaDetailModal({
         canOpenOrigin && selected ? (
           <Button
             onClick={() => {
+              // Cierra el modal antes de cambiar de pestaña/ruta para evitar superposiciones de foco.
               const folio = selected.folio ?? "";
               onClose();
               onOpenSolicitudFolio?.(folio);

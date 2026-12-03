@@ -14,6 +14,7 @@ import {
   type IdentityProvider,
 } from "./types.js";
 
+/** Puerto mínimo para delegar la apertura de URLs de autenticación en el navegador del sistema. */
 export interface SystemBrowserPort {
   openExternal(url: string): Promise<void>;
 }
@@ -63,6 +64,7 @@ function asAuthenticatedAccount(
   });
 }
 
+// Desacopla una promesa no cancelable nativamente y limpia sesión si resuelve después de abortar.
 async function abortable<T>(
   operation: Promise<T>,
   signal: AbortSignal,
@@ -100,6 +102,7 @@ async function abortable<T>(
   });
 }
 
+/** Implementación de {@link IdentityProvider} basada en MSAL Node y caché cifrada en disco. */
 export class MsalNodeIdentityProvider implements IdentityProvider {
   private readonly client: IPublicClientApplication;
 
@@ -121,6 +124,7 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
           disableInternalRetries: false,
           loggerOptions: {
             logLevel: LogLevel.Error,
+            // Evita exponer correos o tokens en logs de MSAL.
             piiLoggingEnabled: false,
             loggerCallback: () => undefined,
           },
@@ -128,6 +132,7 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
       });
   }
 
+  /** Ejecuta el flujo interactivo SSO validando origen de redirección, tenant y cancelación. */
   public async authenticate(signal: AbortSignal): Promise<AuthenticatedAccount> {
     await this.cache.assertAvailable();
     const operation = this.client.acquireTokenInteractive({
@@ -139,6 +144,7 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
       openBrowser: async (rawUrl) => {
         const url = new URL(rawUrl);
         const authority = new URL(this.configuration.authority);
+        // Bloquea redirecciones fuera del authority HTTPS configurado antes de invocar shell externo.
         if (url.protocol !== "https:" || url.origin !== authority.origin) {
           throw new IdentityError(
             "AUTH_REDIRECT_INVALID",
@@ -158,6 +164,7 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
     }
   }
 
+  /** Renueva silenciosamente las credenciales de la cuenta autenticada usando tokens en caché. */
   public async refresh(account: AccountInfo, signal: AbortSignal): Promise<AuthenticatedAccount> {
     if (signal.aborted) throw new IdentityError("AUTH_CANCELLED", "Se canceló la renovación.");
     try {
@@ -173,6 +180,7 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
     }
   }
 
+  /** Obtiene un access token silencioso vigente para consumir recursos autorizados. */
   public async accessToken(account: AccountInfo, signal: AbortSignal): Promise<string> {
     if (signal.aborted) throw new IdentityError("AUTH_CANCELLED", "Se canceló la solicitud.");
     try {
@@ -191,6 +199,7 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
     }
   }
 
+  /** Cierra la sesión en MSAL y garantiza limpiar la caché cifrada incluso si falla el sign-out remoto. */
   public async signOut(account: AccountInfo): Promise<void> {
     try {
       await this.client.signOut({ account });
@@ -204,6 +213,10 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
   }
 }
 
+/**
+ * Decorador que difiere la construcción del proveedor MSAL hasta el primer uso real.
+ * Evita leer configuración o inicializar llaveros del sistema durante el arranque sin red.
+ */
 export class LazyIdentityProvider implements IdentityProvider {
   private provider: IdentityProvider | null = null;
 

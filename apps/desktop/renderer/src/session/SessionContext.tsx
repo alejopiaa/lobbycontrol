@@ -19,6 +19,7 @@ import {
   type ReactNode,
 } from "react";
 
+/** Estados posibles del ciclo de autenticación en el cliente. */
 export type SessionStatus = "loading" | "anonymous" | "authenticating" | "authenticated";
 
 interface SessionContextValue {
@@ -50,6 +51,13 @@ function publicFailure(caught: unknown, fallbackCode: string, fallbackMessage: s
     : new ApplicationError(fallbackCode, fallbackMessage, true, crypto.randomUUID());
 }
 
+/**
+ * Proveedor de contexto que gestiona arranque de sesión, inicio SSO, renovación y representaciones.
+ *
+ * @param props - Árbol hijo y servicio opcional inyectado para pruebas.
+ * @param props.children - Contenido autenticado o protegido por el contexto.
+ * @param props.service - Servicio de aplicación opcional en reemplazo del gateway IPC.
+ */
 export function SessionProvider({
   children,
   service: suppliedService,
@@ -100,6 +108,7 @@ export function SessionProvider({
   }, [loadRepresentations, service]);
 
   useEffect(() => {
+    // Difiere el arranque inicial fuera del cuerpo del efecto para evitar actualizaciones en cascada.
     const bootstrapTimer = window.setTimeout(() => void retry(), 0);
     return () => window.clearTimeout(bootstrapTimer);
   }, [retry]);
@@ -111,6 +120,7 @@ export function SessionProvider({
     setError(null);
     try {
       const authenticated = await service.login(requestId);
+      // Ignora resultados tardíos si el usuario canceló o inició otro flujo paralelo.
       if (activeLogin.current !== requestId) return;
       activeLogin.current = null;
       setDirectory({ initialized: true, state: "ready" });
@@ -176,6 +186,7 @@ export function SessionProvider({
 
   useEffect(() => {
     if (!session || status !== "authenticated") return undefined;
+    // Programa la extensión de sesión 5 minutos antes de expirar para evitar cortes durante el trabajo activo.
     const refreshAt = Date.parse(session.expiresAt) - Date.now() - 5 * 60_000;
     const timer = window.setTimeout(
       () => {
@@ -225,6 +236,15 @@ export function SessionProvider({
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
+/**
+ * Hook para acceder al estado de sesión actual y sus acciones de autenticación.
+ *
+ * @returns Estado de sesión, directorio, representaciones y comandos de ciclo de vida.
+ * @example
+ * ```tsx
+ * const { session, switchRepresentation } = useSession();
+ * ```
+ */
 // El hook y su provider comparten este módulo para conservar un único contexto de sesión.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useSession(): SessionContextValue {

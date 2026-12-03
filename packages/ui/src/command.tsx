@@ -5,6 +5,7 @@ import { forwardRef, useMemo, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "./overlays.js";
 import { cn } from "./utils.js";
 
+/** Contenedor raíz estilizado de paleta de comandos basado en `cmdk`. */
 export const Command = forwardRef<
   ElementRef<typeof CommandPrimitive>,
   ComponentPropsWithoutRef<typeof CommandPrimitive>
@@ -20,6 +21,7 @@ export const Command = forwardRef<
 ));
 Command.displayName = CommandPrimitive.displayName;
 
+/** Campo de búsqueda integrado del menú {@link Command}. */
 export const CommandInput = forwardRef<
   ElementRef<typeof CommandPrimitive.Input>,
   ComponentPropsWithoutRef<typeof CommandPrimitive.Input>
@@ -38,6 +40,7 @@ export const CommandInput = forwardRef<
 ));
 CommandInput.displayName = CommandPrimitive.Input.displayName;
 
+/** Contenedor desplazable de resultados para {@link Command}. */
 export const CommandList = forwardRef<
   ElementRef<typeof CommandPrimitive.List>,
   ComponentPropsWithoutRef<typeof CommandPrimitive.List>
@@ -50,6 +53,7 @@ export const CommandList = forwardRef<
 ));
 CommandList.displayName = CommandPrimitive.List.displayName;
 
+/** Estado vacío mostrado cuando ninguna opción coincide en {@link Command}. */
 export const CommandEmpty = forwardRef<
   ElementRef<typeof CommandPrimitive.Empty>,
   ComponentPropsWithoutRef<typeof CommandPrimitive.Empty>
@@ -62,6 +66,7 @@ export const CommandEmpty = forwardRef<
 ));
 CommandEmpty.displayName = CommandPrimitive.Empty.displayName;
 
+/** Agrupación visual de opciones dentro de {@link CommandList}. */
 export const CommandGroup = forwardRef<
   ElementRef<typeof CommandPrimitive.Group>,
   ComponentPropsWithoutRef<typeof CommandPrimitive.Group>
@@ -77,6 +82,7 @@ export const CommandGroup = forwardRef<
 ));
 CommandGroup.displayName = CommandPrimitive.Group.displayName;
 
+/** Línea divisoria horizontal entre grupos de {@link Command}. */
 export const CommandSeparator = forwardRef<
   ElementRef<typeof CommandPrimitive.Separator>,
   ComponentPropsWithoutRef<typeof CommandPrimitive.Separator>
@@ -89,6 +95,7 @@ export const CommandSeparator = forwardRef<
 ));
 CommandSeparator.displayName = CommandPrimitive.Separator.displayName;
 
+/** Elemento seleccionable individual dentro de {@link CommandGroup}. */
 export const CommandItem = forwardRef<
   ElementRef<typeof CommandPrimitive.Item>,
   ComponentPropsWithoutRef<typeof CommandPrimitive.Item>
@@ -104,21 +111,35 @@ export const CommandItem = forwardRef<
 ));
 CommandItem.displayName = CommandPrimitive.Item.displayName;
 
+/** Opción seleccionable mostrada en {@link ComboboxList} y {@link Combobox}. */
 export interface ComboboxOption {
+  /** Valor interno emitido al seleccionar la opción. */
   readonly value: string;
+  /** Etiqueta principal visible en la lista y en el disparador. */
   readonly label: string;
+  /** Texto secundario opcional mostrado bajo la etiqueta principal. */
   readonly hint?: string | undefined;
+  /** Palabras clave adicionales consideradas durante el filtrado local. */
   readonly keywords?: string | undefined;
 }
 
+/** Propiedades de configuración para la lista filtrable {@link ComboboxList}. */
 export interface ComboboxListProps {
+  /** Valor seleccionado actualmente. */
   readonly value: string;
+  /** Catálogo de opciones disponibles para elegir. */
   readonly options: ReadonlyArray<ComboboxOption>;
+  /** Placeholder del campo de búsqueda interno. */
   readonly searchPlaceholder?: string | undefined;
+  /** Mensaje mostrado cuando el filtro no arroja coincidencias. */
   readonly emptyMessage?: string | undefined;
+  /** Etiqueta de la opción inicial que limpia el filtro retornando cadena vacía. */
   readonly allOptionLabel?: string | undefined;
+  /** Si es verdadero, enfoca el buscador al montar la lista. */
   readonly autoFocus?: boolean | undefined;
+  /** Muestra un esqueleto de carga en lugar de las opciones. */
   readonly loading?: boolean | undefined;
+  /** Callback invocado con el nuevo valor seleccionado. */
   readonly onSelectValue: (value: string) => void;
 }
 
@@ -130,6 +151,19 @@ function normalizeSearchText(input: string): string {
     .trim();
 }
 
+/**
+ * Lista buscable reutilizable con normalización Unicode insensible a tildes y diacríticos.
+ *
+ * @example
+ * ```tsx
+ * <ComboboxList
+ *   allOptionLabel="Todos"
+ *   onSelectValue={setSelected}
+ *   options={[{ value: "a", label: "Opción A" }]}
+ *   value={selected}
+ * />
+ * ```
+ */
 export function ComboboxList({
   allOptionLabel,
   autoFocus = false,
@@ -159,6 +193,7 @@ export function ComboboxList({
   const statusText = loading && options.length === 0 ? "Cargando opciones..." : emptyMessage;
 
   return (
+    /* Se desactiva el filtro ASCII nativo de cmdk para aplicar búsqueda insensible a acentos NFD */
     <Command shouldFilter={false}>
       <CommandInput
         autoFocus={autoFocus}
@@ -219,18 +254,41 @@ export function ComboboxList({
   );
 }
 
+/** Propiedades de configuración para el selector desplegable {@link Combobox}. */
 export interface ComboboxProps {
+  /** Valor activo seleccionado. */
   readonly value: string;
+  /** Lista de opciones disponibles en el popover. */
   readonly options: ReadonlyArray<ComboboxOption>;
+  /** Texto mostrado en el botón cuando no hay selección ni etiqueta global. */
   readonly placeholder?: string | undefined;
+  /** Placeholder del buscador dentro del popover. */
   readonly searchPlaceholder?: string | undefined;
+  /** Mensaje mostrado cuando ninguna opción coincide con la búsqueda. */
   readonly emptyMessage?: string | undefined;
+  /** Etiqueta de la opción que restablece la selección a vacío. */
   readonly allOptionLabel?: string | undefined;
+  /** Deshabilita la apertura e interacción del control. */
   readonly disabled?: boolean | undefined;
+  /** Clases CSS aplicadas al botón disparador. */
   readonly className?: string | undefined;
+  /** Callback ejecutado cuando cambia la selección o se limpia a vacío. */
   readonly onChange: (value: string) => void;
 }
 
+/**
+ * Control selector con popover y búsqueda integrada por teclado.
+ *
+ * @example
+ * ```tsx
+ * <Combobox
+ *   onChange={setUnidad}
+ *   options={[{ value: "sec", label: "Secretaría" }]}
+ *   placeholder="Seleccionar unidad"
+ *   value={unidad}
+ * />
+ * ```
+ */
 export function Combobox({
   allOptionLabel,
   className,

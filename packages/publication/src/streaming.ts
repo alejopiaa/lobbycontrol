@@ -5,12 +5,21 @@ import { Transform } from "node:stream";
 import zlib from "node:zlib";
 import { PublicationError } from "./types.js";
 
+/** Metadatos resultantes al comprimir y calcular SHA-256 de un archivo por streaming. */
 export interface StreamedArtifact {
   readonly sha256: string;
   readonly sourceBytes: number;
   readonly compressedBytes: number;
 }
 
+/**
+ * Comprime `sourceFile` con gzip de máxima compresión calculando el SHA-256 sin cargar el archivo completo en memoria.
+ *
+ * @param sourceFile - Ruta del archivo SQLite origen.
+ * @param compressedFile - Ruta de destino exclusiva `.db.gz` para la salida comprimida.
+ * @param signal - Señal de cancelación propagada al `pipeline` de streams.
+ * @returns SHA-256 de la fuente original y tamaños antes/después de comprimir.
+ */
 export async function gzipAndHashFile(
   sourceFile: string,
   compressedFile: string,
@@ -30,6 +39,7 @@ export async function gzipAndHashFile(
       fs.createReadStream(sourceFile),
       meter,
       zlib.createGzip({ level: zlib.constants.Z_BEST_COMPRESSION }),
+      // Crea destino con flag "wx" para no sobrescribir artefactos staging preexistentes.
       fs.createWriteStream(compressedFile, { flags: "wx" }),
       { signal },
     );

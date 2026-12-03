@@ -1,3 +1,4 @@
+/** Punto de entrada público de repositorios SQLite, generaciones versionadas, Excel/PDF y protocolo de worker. */
 export {
   generateExcelWorkbookFile,
   generateMultiSheetExcelWorkbookFile,

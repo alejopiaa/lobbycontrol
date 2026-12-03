@@ -2,8 +2,10 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type { HTMLAttributes } from "react";
 import { cn } from "./utils.js";
 
+/** Paleta semántica compartida por indicadores de estado y segmentos de métricas. */
 export type SemanticTone = "neutral" | "primary" | "success" | "warning" | "danger" | "info";
 
+/** Variantes CSS del punto circular indicador asociado a un {@link SemanticTone}. */
 export const semanticDotVariants = cva("inline-block size-1.5 shrink-0 rounded-full", {
   variants: {
     tone: {
@@ -39,13 +41,25 @@ const statusTextVariants = cva(
   },
 );
 
+/** Propiedades de presentación para {@link StatusIndicator}. */
 export interface StatusIndicatorProps
   extends HTMLAttributes<HTMLSpanElement>, VariantProps<typeof statusTextVariants> {
+  /** Texto visible del estado mostrado dentro de la píldora. */
   readonly label: string;
+  /** Aplica tipografía monoespaciada al texto del estado. */
   readonly mono?: boolean | undefined;
+  /** Activa un pulso animado en el punto indicador para estados en progreso. */
   readonly pulse?: boolean | undefined;
 }
 
+/**
+ * Insignia de estado con punto semántico y animación de pulso opcional.
+ *
+ * @example
+ * ```tsx
+ * <StatusIndicator label="Publicado" tone="success" />
+ * ```
+ */
 export function StatusIndicator({
   className,
   label,

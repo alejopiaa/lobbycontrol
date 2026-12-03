@@ -35,9 +35,11 @@ function isEntry(value: unknown): value is PublicationJournalEntry {
   );
 }
 
+/** Bitácora persistente en archivos JSON usada para garantizar idempotencia y recuperación ante caídas. */
 export class FilePublicationJournal implements PublicationJournal {
   public constructor(private readonly directory: string) {}
 
+  /** Lee y valida una entrada del journal por su `operationId`, devolviendo `null` si no existe. */
   public async get(operationId: string): Promise<PublicationJournalEntry | null> {
     const target = path.join(this.directory, fileName(operationId));
     try {
@@ -55,9 +57,11 @@ export class FilePublicationJournal implements PublicationJournal {
     }
   }
 
+  /** Registra o actualiza atómicamente una entrada del journal con permiso privado `0600` y `fsync`. */
   public async put(entry: PublicationJournalEntry): Promise<void> {
     await fs.promises.mkdir(this.directory, { recursive: true });
     const target = path.join(this.directory, fileName(entry.operationId));
+    // Escribe en archivo temporal exclusivo con sync antes de renombrar para evitar entradas truncadas.
     const temporary = `${target}.${process.pid}.tmp`;
     const handle = await fs.promises.open(temporary, "wx", 0o600);
     try {
@@ -74,10 +78,12 @@ export class FilePublicationJournal implements PublicationJournal {
     }
   }
 
+  /** Elimina la entrada asociada a una operación ya confirmada o descartada. */
   public async remove(operationId: string): Promise<void> {
     await fs.promises.rm(path.join(this.directory, fileName(operationId)), { force: true });
   }
 
+  /** Lista las entradas pendientes del journal ordenadas por nombre; retorna vacío si el directorio aún no existe. */
   public async list(): Promise<readonly PublicationJournalEntry[]> {
     try {
       const names = (await fs.promises.readdir(this.directory))

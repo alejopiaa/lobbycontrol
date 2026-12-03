@@ -6,10 +6,25 @@ import type { ComponentProps, ReactNode } from "react";
 import { Toaster as Sonner, toast } from "sonner";
 import { cn } from "./utils.js";
 
+/** Raíz del diálogo modal basada en Radix Dialog. */
 export const Dialog = DialogPrimitive.Root;
+/** Disparador declarativo que abre el {@link Dialog}. */
 export const DialogTrigger = DialogPrimitive.Trigger;
+/** Botón o acción declarativa para cerrar el {@link Dialog}. */
 export const DialogClose = DialogPrimitive.Close;
 
+/**
+ * Panel modal centrado renderizado en portal con overlay y botón de cierre accesible.
+ *
+ * @example
+ * ```tsx
+ * <Dialog open={open} onOpenChange={setOpen}>
+ *   <DialogContent>
+ *     <DialogTitle>Título</DialogTitle>
+ *   </DialogContent>
+ * </Dialog>
+ * ```
+ */
 export function DialogContent({
   children,
   className,
@@ -35,14 +50,17 @@ export function DialogContent({
   );
 }
 
+/** Cabecera estructural del contenido de un {@link DialogContent}. */
 export function DialogHeader({ className, ...props }: ComponentProps<"div">) {
   return <div className={cn("grid gap-2 text-left", className)} {...props} />;
 }
 
+/** Título accesible principal de un diálogo modal. */
 export function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {
   return <DialogPrimitive.Title className={cn("text-lg font-semibold", className)} {...props} />;
 }
 
+/** Texto descriptivo complementario anunciado por lectores de pantalla bajo {@link DialogTitle}. */
 export function DialogDescription({
   className,
   ...props
@@ -55,9 +73,22 @@ export function DialogDescription({
   );
 }
 
+/** Raíz del contenedor flotante basada en Radix Popover. */
 export const Popover = PopoverPrimitive.Root;
+/** Elemento que abre o alterna la visibilidad del {@link Popover}. */
 export const PopoverTrigger = PopoverPrimitive.Trigger;
 
+/**
+ * Contenido flotante del popover renderizado en portal sobre las capas de interfaz.
+ *
+ * @example
+ * ```tsx
+ * <Popover>
+ *   <PopoverTrigger asChild><button type="button">Abrir</button></PopoverTrigger>
+ *   <PopoverContent>Opciones</PopoverContent>
+ * </Popover>
+ * ```
+ */
 export function PopoverContent({
   align = "center",
   className,
@@ -79,13 +110,27 @@ export function PopoverContent({
   );
 }
 
+/** Proveedor global de retardos y contexto compartido para tooltips. */
 export function TooltipProvider({ children }: { readonly children: ReactNode }) {
   return <TooltipPrimitive.Provider delayDuration={350}>{children}</TooltipPrimitive.Provider>;
 }
 
+/** Raíz individual de un tooltip accesible. */
 export const Tooltip = TooltipPrimitive.Root;
+/** Elemento activador de foco o hover para el {@link Tooltip}. */
 export const TooltipTrigger = TooltipPrimitive.Trigger;
 
+/**
+ * Burbuja informativa flotante renderizada en portal para {@link Tooltip}.
+ *
+ * @example
+ * ```tsx
+ * <Tooltip>
+ *   <TooltipTrigger asChild><button type="button">Info</button></TooltipTrigger>
+ *   <TooltipContent>Detalle contextual</TooltipContent>
+ * </Tooltip>
+ * ```
+ */
 export function TooltipContent({
   className,
   sideOffset = 6,
@@ -105,10 +150,12 @@ export function TooltipContent({
   );
 }
 
+/** Contenedor raíz de notificaciones toast basado en `sonner`. */
 export function Toaster() {
   return <Sonner closeButton richColors theme="system" />;
 }
 
+/** Fachada inmutable de utilidades para disparar notificaciones toast (`success`, `error`, `info`). */
 export const notify = Object.freeze({
   success: (message: string) => toast.success(message),
   error: (message: string) => toast.error(message),

@@ -60,6 +60,9 @@ const POSITION_ABBREVIATION_RULES: ReadonlyArray<PositionAbbreviationRule> = [
   { abbr: "REN", matches: ["rentas"] },
 ];
 
+/**
+ * Contadores agregados por estado y cumplimiento temporal para reportes.
+ */
 export interface ReportStatusCounts {
   readonly total: number;
   readonly ingresada: number;
@@ -73,18 +76,28 @@ export interface ReportStatusCounts {
   readonly overdue: number;
 }
 
+/**
+ * Grupo agregado de solicitudes pertenecientes a un mismo sujeto pasivo.
+ */
 export interface ConsolidatedSubjectGroup extends ReportStatusCounts {
+  /** Identificador normalizado usado como clave de agrupación. */
   readonly key: string;
   readonly name: string;
   readonly position: string;
+  /** Sigla abreviada del cargo para ordenamiento y tablas compactas. */
   readonly abbr: string;
   readonly rows: readonly SolicitudListItem[];
 }
 
+/**
+ * Resultado consolidado del análisis de solicitudes para tablero y exportaciones.
+ */
 export interface ConsolidatedReportData {
   readonly groups: readonly ConsolidatedSubjectGroup[];
   readonly totals: ReportStatusCounts;
+  /** Porcentaje formateado de registros dentro de plazo. */
   readonly compliantPercent: string;
+  /** Porcentaje formateado de registros fuera de plazo. */
   readonly overduePercent: string;
 }
 
@@ -112,6 +125,12 @@ function normalizePlainLower(value: string): string {
     .trim();
 }
 
+/**
+ * Formatea una fecha en formato ISO local `YYYY-MM-DD`.
+ *
+ * @param date - Fecha a formatear (por defecto la fecha actual).
+ * @returns Cadena ISO en zona horaria local.
+ */
 export function formatLocalIsoDate(date = new Date()): string {
   const year = String(date.getFullYear());
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -119,10 +138,22 @@ export function formatLocalIsoDate(date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Genera una marca compacta `YYYYMMDD` útil para sufijos de archivos exportados.
+ *
+ * @param date - Fecha base para el sello.
+ * @returns Cadena numérica local sin separadores.
+ */
 export function formatLocalDateStamp(date = new Date()): string {
   return formatLocalIsoDate(date).replace(/-/g, "");
 }
 
+/**
+ * Convierte el título de un cargo en una sigla corta para encabezados y ordenamiento.
+ *
+ * @param position - Nombre completo del cargo o función.
+ * @returns Sigla normalizada del cargo.
+ */
 export function abbreviateReportPosition(
   position: string | null | undefined,
   procurementCode?: string | null | undefined,
@@ -143,6 +174,12 @@ export function abbreviateReportPosition(
   return "GEN";
 }
 
+/**
+ * Normaliza un nombre para utilizarlo de forma segura en nombres de archivo.
+ *
+ * @param name - Nombre original con posibles tildes o caracteres especiales.
+ * @returns Texto ASCII sin caracteres reservados del sistema de archivos.
+ */
 export function sanitizeNameForReportFilename(name: string | null | undefined): string {
   const raw = (name ?? "").trim();
   if (!raw || raw.toLowerCase() === "todos") return "Todos";
@@ -162,6 +199,13 @@ export function sanitizeNameForReportFilename(name: string | null | undefined): 
   return safe.slice(0, 72);
 }
 
+/**
+ * Construye el nombre de archivo estándar para el reporte individual RAP en PDF.
+ *
+ * @param name - Nombre completo del sujeto pasivo.
+ * @param date - Fecha de emisión para el sufijo del archivo.
+ * @returns Nombre de archivo `.pdf` sanitizado.
+ */
 export function buildSubjectRapPdfFileName(
   rapCode: string,
   position: string | null | undefined,
@@ -178,6 +222,13 @@ export function buildSubjectRapPdfFileName(
   return `${prefix}${safeName}${suffix}`;
 }
 
+/**
+ * Agrupa solicitudes por sujeto pasivo y calcula totales de estado y cumplimiento.
+ *
+ * @param rows - Filas crudas de solicitudes a consolidar.
+ * @param asOfDate - Fecha de corte para evaluar plazos vencidos y pendientes.
+ * @returns Grupos ordenados, totales globales y porcentajes de cumplimiento.
+ */
 export function groupAndAggregateReportRows(
   rows: readonly SolicitudListItem[],
   isPendingPublication: (row: SolicitudListItem) => boolean,
@@ -269,6 +320,7 @@ export function groupAndAggregateReportRows(
       rows: entry.rows,
       ...entry.counts,
     }))
+    // Prioriza jerarquías clave definidas y ordena el resto alfabéticamente en español.
     .sort((a, b) => {
       const idxA = PRIORITY_POSITION_CODES.indexOf(a.abbr);
       const idxB = PRIORITY_POSITION_CODES.indexOf(b.abbr);
@@ -294,6 +346,12 @@ export function groupAndAggregateReportRows(
   };
 }
 
+/**
+ * Arma el modelo tabular de un documento PDF individual de reporte por sujeto.
+ *
+ * @param options - Grupo del sujeto, lista de filas, fecha de corte y metadatos de exportación.
+ * @returns Modelo estructurado listo para el generador PDF de IPC.
+ */
 export function buildSubjectRapPdfDocumentModel(options: {
   readonly group: ConsolidatedSubjectGroup;
   readonly rapCode: string;
@@ -343,6 +401,7 @@ export function buildSubjectRapPdfDocumentModel(options: {
     "Estado",
     "Plazo / Retraso",
   ];
+  // Fragmenta tablas extensas en bloques de hasta 2.000 filas para evitar saturar el motor PDF.
   for (let offset = 0; offset < formattedRows.length; offset += MAX_PDF_SECTION_ROWS) {
     const slice = formattedRows.slice(offset, offset + MAX_PDF_SECTION_ROWS);
     const heading =
@@ -383,6 +442,12 @@ export function buildSubjectRapPdfDocumentModel(options: {
   };
 }
 
+/**
+ * Arma el modelo PDF del resumen consolidado agrupado por sujeto pasivo.
+ *
+ * @param options - Datos consolidados, texto de filtros activos y autor de la exportación.
+ * @returns Modelo de documento PDF consolidado.
+ */
 export function buildConsolidatedPdfDocumentModel(options: {
   readonly consolidated: ConsolidatedReportData;
   readonly activeFiltersSummary: string;
@@ -466,6 +531,12 @@ export function buildConsolidatedPdfDocumentModel(options: {
   };
 }
 
+/**
+ * Proyecta los grupos consolidados en objetos planos para generar planillas Excel.
+ *
+ * @param reportData - Totales y grupos previamente agregados por sujeto.
+ * @returns Arreglo de filas con claves localizadas para exportación tabular.
+ */
 export function buildConsolidatedExcelRows(
   consolidated: ConsolidatedReportData,
 ): ReadonlyArray<Readonly<Record<string, ExcelRowCell>>> {

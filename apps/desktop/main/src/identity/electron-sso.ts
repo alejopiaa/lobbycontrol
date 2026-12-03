@@ -23,9 +23,13 @@ const MICROSOFT_LOGIN_HOSTS = new Set([
 const SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 const LOGIN_TIMEOUT_MS = 180_000;
 
+/** Configuración validada para el flujo SSO de Electron sobre SharePoint. */
 export interface ElectronSsoConfiguration {
+  /** Origen HTTPS base del servicio remoto (sin ruta ni barra final). */
   readonly sharePointOrigin: string;
+  /** URL base del sitio de SharePoint usada como destino de inicio de sesión y API REST. */
   readonly sharePointSiteUrl: string;
+  /** Lista blanca de hostnames HTTPS permitidos durante redirecciones de autenticación. */
   readonly allowedHosts: ReadonlySet<string>;
 }
 
@@ -56,6 +60,13 @@ function parseTrustedHttps(rawUrl: string, allowedHosts: ReadonlySet<string>): U
   }
 }
 
+/**
+ * Construye y valida la configuración SSO de Electron a partir de variables de entorno.
+ *
+ * @param environment - Variables de entorno del proceso principal.
+ * @returns Configuración inmutable con origen, URL del sitio y hosts permitidos.
+ * @throws {IdentityError} Si el origen o la URL del sitio no usan HTTPS válido o difieren en origen.
+ */
 export function parseElectronSsoConfiguration(
   environment: NodeJS.ProcessEnv,
 ): ElectronSsoConfiguration {
@@ -161,12 +172,23 @@ function hasReadableStream(
   return typeof body === "object" && body !== null && "getReader" in body;
 }
 
+/**
+ * Proveedor de identidad basado en una partición aislada de Electron para flujos SSO por cookies.
+ */
 export class ElectronSharePointSsoProvider implements IdentityProvider {
+  // Partición efímera por instancia para evitar compartir cookies o caché con defaultSession.
   private readonly partitionName = `lobbycontrol-sso-${crypto.randomUUID()}`;
   private readonly ssoSession: Session;
   private state: ActiveSsoState | null = null;
   private cachedDigest: { value: string; expiresAt: number } | null = null;
 
+  /**
+   * Inicializa la partición aislada y bloquea permisos de dispositivo/navegador en esa sesión.
+   *
+   * @param configuration - Configuración de origen y hosts permitidos para el inicio de sesión.
+   * @param cacheFilePath - Ruta del archivo donde se resguarda la sesión cifrada.
+   * @param storage - Adaptador de cifrado dependiente del sistema operativo (`safeStorage`).
+   */
   public constructor(
     private readonly configuration: ElectronSsoConfiguration,
     private readonly cacheFilePath: string,
@@ -176,6 +198,12 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     lockDownSsoSession(this.ssoSession);
   }
 
+  /**
+   * Obtiene el encabezado `Cookie` de la sesión activa en memoria.
+   *
+   * @returns Cadena serializada de cookies lista para solicitudes HTTPS.
+   * @throws {IdentityError} Si no hay una sesión activa cargada.
+   */
   public getActiveCookieHeader(): string {
     if (!this.state) {
       throw new IdentityError("AUTH_SESSION_EXPIRED", "No existe una sesión activa.");
@@ -183,10 +211,22 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     return this.state.cookieHeader;
   }
 
+  /**
+   * Expone la función `fetch` enlazada a la partición aislada de la sesión SSO.
+   *
+   * @returns Implementación de `fetch` que opera dentro de la partición aislada.
+   */
   public getSessionFetcher(): Session["fetch"] {
     return this.ssoSession.fetch.bind(this.ssoSession);
   }
 
+  /**
+   * Obtiene o reutiliza el `FormDigestValue` requerido por SharePoint para escrituras (`POST`/`MERGE`/`DELETE`).
+   *
+   * @param signal - Señal de cancelación asociada a la operación en curso.
+   * @returns Token `X-RequestDigest` vigente.
+   * @throws {IdentityError} Si las cookies expiraron o la respuesta remota es inválida.
+   */
   public async ensureRequestDigest(signal: AbortSignal): Promise<string> {
     if (this.cachedDigest && Date.now() < this.cachedDigest.expiresAt) {
       return this.cachedDigest.value;
@@ -230,6 +270,7 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
         "SharePoint no entregó el token de confirmación.",
       );
     }
+    // Descuenta 60s de margen de seguridad para evitar enviar digests al borde de expirar.
     const ttlMs =
       Math.max(60, (Number.isFinite(timeoutSeconds) ? timeoutSeconds : 600) - 60) * 1000;
     this.cachedDigest = { value: digest, expiresAt: Date.now() + ttlMs };
@@ -302,6 +343,7 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     const encrypted = await this.storage.encryptStringAsync(JSON.stringify(payload));
     const directory = path.dirname(this.cacheFilePath);
     await fs.promises.mkdir(directory, { recursive: true });
+    // Escritura en archivo temporal con flag exclusivo y rename atómico para evitar archivos truncados.
     const tempPath = `${this.cacheFilePath}.${crypto.randomUUID()}.tmp`;
     await fs.promises.writeFile(tempPath, encrypted, { flag: "wx" });
     await fs.promises.rename(tempPath, this.cacheFilePath);
@@ -330,6 +372,7 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
           sandbox: false,
           webSecurity: true,
           allowRunningInsecureContent: false,
+          webviewTag: false,
           partition: this.partitionName,
         },
       });
@@ -414,6 +457,15 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
           );
         }
       });
+      loginWindow.webContents.on("will-frame-navigate", (details) => {
+        if (
+          !details.isMainFrame &&
+          !parseTrustedHttps(details.url, this.configuration.allowedHosts)
+        ) {
+          details.preventDefault();
+        }
+      });
+      loginWindow.webContents.on("will-attach-webview", (event) => event.preventDefault());
       loginWindow.on("closed", () => {
         finishError(new IdentityError("AUTH_CANCELLED", "Ventana de inicio de sesión cerrada."));
       });
@@ -456,6 +508,12 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     });
   }
 
+  /**
+   * Abre el flujo interactivo de inicio de sesión y persiste la sesión cifrada al completarse.
+   *
+   * @param signal - Señal para cancelar la autenticación antes o durante el flujo interactivo.
+   * @returns Cuenta autenticada con fecha de expiración local.
+   */
   public async authenticate(signal: AbortSignal): Promise<AuthenticatedAccount> {
     await assertSafeStorageAvailable(this.storage);
     const active = await this.openInteractiveLogin(signal);
@@ -476,6 +534,14 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     });
   }
 
+  /**
+   * Revalida las cookies activas contra el endpoint de usuario remoto y renueva la expiración local.
+   *
+   * @param account - Cuenta autenticada previamente cuyo correo debe coincidir con el remoto.
+   * @param signal - Señal de cancelación para la consulta remota.
+   * @returns Cuenta actualizada con nueva fecha de expiración.
+   * @throws {IdentityError} Si la sesión expiró, fue cancelada o cambió la identidad remota.
+   */
   public async refresh(account: AccountInfo, signal: AbortSignal): Promise<AuthenticatedAccount> {
     if (signal.aborted) {
       throw new IdentityError("AUTH_CANCELLED", "Se canceló la renovación.");
@@ -497,15 +563,30 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     });
   }
 
+  /**
+   * Verifica que exista una sesión por cookies en memoria para satisfacer el contrato de `IdentityProvider`.
+   *
+   * @param _account - Cuenta asociada a la sesión activa.
+   * @param _signal - Señal de cancelación no utilizada en modo basado en cookies.
+   * @returns Marcador fijo porque las cookies reales se inyectan exclusivamente en el proceso principal.
+   */
   public async accessToken(_account: AccountInfo, _signal: AbortSignal): Promise<string> {
     this.getActiveCookieHeader();
     return "session-managed-in-main";
   }
 
+  /**
+   * Cierra la sesión actual limpiando memoria, almacenamiento de partición y caché en disco.
+   *
+   * @param _account - Cuenta que cierra sesión.
+   */
   public async signOut(_account: AccountInfo): Promise<void> {
     await this.clearCache();
   }
 
+  /**
+   * Limpia el estado de sesión en memoria, el digest cacheado, la partición aislada y el archivo en disco.
+   */
   public async clearCache(): Promise<void> {
     this.state = null;
     this.cachedDigest = null;
@@ -514,13 +595,30 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
   }
 }
 
+/**
+ * Cliente HTTP hacia SharePoint que inyecta cookies SSO, `X-RequestDigest` y bloquea redirecciones.
+ */
 export class ElectronSharePointHttpAdapter {
+  /**
+   * @param origin - Origen HTTPS permitido para todas las solicitudes salientes.
+   * @param sessionService - Servicio de sesión que coordina renovación y concurrencia de acceso.
+   * @param ssoProvider - Proveedor que mantiene las cookies activas y genera `X-RequestDigest`.
+   */
   public constructor(
     private readonly origin: string,
     private readonly sessionService: CanonicalSessionService,
     private readonly ssoProvider: ElectronSharePointSsoProvider,
   ) {}
 
+  /**
+   * Ejecuta una solicitud HTTPS validada contra el origen SharePoint configurado.
+   *
+   * @param url - URL destino perteneciente al origen configurado.
+   * @param init - Opciones HTTP estándar sin encabezados `Authorization` ni `Cookie` externos.
+   * @param signal - Señal opcional de cancelación externa.
+   * @returns Respuesta HTTP cruda de la sesión aislada de Electron.
+   * @throws {IdentityError} Si la URL sale del origen permitido o incluye credenciales externas.
+   */
   public request(
     url: string | URL,
     init: RequestInit & { readonly duplex?: "half" } = {},
@@ -545,6 +643,7 @@ export class ElectronSharePointHttpAdapter {
 
     const effectiveSignal = signal ?? init.signal ?? new AbortController().signal;
     return this.sessionService.withAccessToken(effectiveSignal, async () => {
+      // Elimina content-length previo y materializa ReadableStream porque Electron session.fetch exige cuerpo en buffer.
       const headers = new Headers(incomingHeaders);
       headers.delete("content-length");
       headers.set("Cookie", this.ssoProvider.getActiveCookieHeader());

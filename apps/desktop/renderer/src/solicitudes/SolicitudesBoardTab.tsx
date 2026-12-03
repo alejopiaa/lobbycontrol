@@ -163,17 +163,26 @@ function BoardLaneSection({
   );
 }
 
+/** Propiedades de la pestaña de tablero Kanban por etapas operativas de solicitudes. */
 export interface SolicitudesBoardTabProps {
   readonly solicitudesService?: SolicitudesApplicationService | undefined;
+  /** Estado de filtros compartido con el contenedor de pestañas padre. */
   readonly externalFilterState: UseQueryFiltersResult<SolicitudesFilterState>;
   readonly relatedFilter: string;
   readonly onClearExternalFilters: () => void;
   readonly onNavigatePorPublicar: () => void;
+  /** Aplica un filtro de estado y conmuta a la vista tabular de solicitudes. */
   readonly onApplyStatusAndOpenSolicitudes: (status: string) => void;
   readonly onOpenPublicadaFolio: (folio: string) => void;
+  /** Informa al contenedor la suma total de gestiones en los cuatro carriles. */
   readonly onTotalChange?: ((total: number) => void) | undefined;
 }
 
+/**
+ * Vista de tablero en 4 carriles (por responder, agenda, suspendidas y por publicar) con carga incremental por etapa.
+ *
+ * @param props - Filtros compartidos, servicio y callbacks de navegación cruzada.
+ */
 export function SolicitudesBoardTab({
   externalFilterState,
   onApplyStatusAndOpenSolicitudes,
@@ -206,6 +215,7 @@ export function SolicitudesBoardTab({
 
   const requestVersion = useRef(0);
   const detailTrigger = useRef<HTMLButtonElement | null>(null);
+  // Estabiliza la referencia del callback para que cambios de identidad del padre no relancen los 4 listados.
   const onTotalChangeRef = useRef(onTotalChange);
   useEffect(() => {
     onTotalChangeRef.current = onTotalChange;
@@ -256,6 +266,7 @@ export function SolicitudesBoardTab({
   );
 
   const loadBoard = useCallback(async () => {
+    // Descarta respuestas obsoletas si llegan nuevos cambios de filtros durante las 4 consultas paralelas.
     const version = ++requestVersion.current;
     setLoading(true);
     setError(null);
@@ -304,6 +315,7 @@ export function SolicitudesBoardTab({
   }, [queryForStage, solicitudesService]);
 
   useEffect(() => {
+    // Difiere la carga en una microtareas y avanza requestVersion al desmontar para cancelar respuestas tardías.
     let active = true;
     void Promise.resolve().then(() => {
       if (active) void loadBoard();

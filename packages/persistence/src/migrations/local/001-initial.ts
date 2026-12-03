@@ -1,5 +1,6 @@
 import { architectureMetadata, type ImmutableMigration } from "../types.js";
 
+/** Migración inicial de la base `local` (eventos de recuperación, estado de alertas y configuración del equipo). */
 export const local001Initial: ImmutableMigration = Object.freeze({
   version: 1,
   name: "001-initial-local",

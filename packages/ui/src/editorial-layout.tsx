@@ -48,22 +48,29 @@ import { cn } from "./utils.js";
 // 1. UNIVERSAL PAGE LAYOUT & METRIC STRIP
 // ============================================================================
 
+/** Descriptor de pestaña para la barra de navegación superior de {@link UniversalPageLayout}. */
 export interface EditorialTabItem<T extends string = string> {
+  /** Identificador estable de la pestaña. */
   readonly id: T;
+  /** Texto visible del disparador. */
   readonly label: string;
+  /** Contador opcional mostrado junto a la etiqueta. */
   readonly count?: number | string | undefined;
 }
 
+/** Elemento informativo secundario bajo una tarjeta métrica. */
 export interface EditorialMetricSubtitleItem {
   readonly label: string;
   readonly tone?: SemanticTone | undefined;
 }
 
+/** Segmento proporcional dentro de la barra de distribución de {@link EditorialMetricItem}. */
 export interface EditorialMetricProgressSegment {
   readonly value: number;
   readonly tone: SemanticTone;
 }
 
+/** Tarjeta KPI individual renderizada dentro de {@link UniversalMetricStrip}. */
 export interface EditorialMetricItem {
   readonly id: string;
   readonly label: string;
@@ -122,6 +129,7 @@ function AnimatedMetricValue({ value }: { readonly value: string | number }) {
     const reducedMotion =
       typeof window !== "undefined" &&
       Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    // Evita bucles de requestAnimationFrame en pruebas Vitest o cuando el usuario prefiere movimiento reducido
     if (
       isVitestEnvironment() ||
       reducedMotion ||
@@ -203,6 +211,16 @@ function resolveMetricCellClasses(columns: 1 | 2 | 3 | 4, index: number): string
   return "border-t border-border pt-3 sm:border-l sm:pl-5 sm:pt-4 lg:border-t-0 lg:py-0";
 }
 
+/**
+ * Franja responsiva de tarjetas KPI con animación numérica progresiva y barra opcional de distribución.
+ *
+ * @example
+ * ```tsx
+ * <UniversalMetricStrip
+ *   items={[{ id: "total", label: "Total", value: 42 }]}
+ * />
+ * ```
+ */
 export function UniversalMetricStrip({
   metrics,
 }: {
@@ -318,6 +336,7 @@ export function UniversalMetricStrip({
   );
 }
 
+/** Propiedades de diseño del marco de página estándar {@link UniversalPageLayout}. */
 export interface UniversalPageLayoutProps<TTab extends string = string> {
   readonly title: string;
   readonly tabs?: ReadonlyArray<EditorialTabItem<TTab>> | undefined;
@@ -364,6 +383,14 @@ function MetricStripSkeleton({
   );
 }
 
+/**
+ * Esqueleto animado de carga con geometría tabular para estados pendientes de {@link UniversalPageLayout}.
+ *
+ * @example
+ * ```tsx
+ * <TableSkeleton rows={6} />
+ * ```
+ */
 export function TableSkeleton({
   rows = 6,
   visible = true,
@@ -402,6 +429,20 @@ export function TableSkeleton({
   );
 }
 
+/**
+ * Plantilla de página principal con cabecera, acciones, pestañas, franja de filtros y cuerpo con estado de carga.
+ *
+ * @example
+ * ```tsx
+ * <UniversalPageLayout
+ *   filters={<div />}
+ *   subtitle="Listado general"
+ *   title="Registros"
+ * >
+ *   <div />
+ * </UniversalPageLayout>
+ * ```
+ */
 export function UniversalPageLayout<TTab extends string = string>({
   activeTab,
   children,
@@ -474,6 +515,7 @@ export function UniversalPageLayout<TTab extends string = string>({
         {hasTabs && tabs && activeTab !== undefined && onTabChange ? (
           <Tabs onValueChange={(nextValue) => onTabChange(nextValue as TTab)} value={activeTab}>
             {headerContent}
+            {/* forceMount preserva accesibilidad de paneles Radix, mientras solo la pestaña activa monta el cuerpo real */}
             {tabs.map((tab) => (
               <TabsContent forceMount hidden={tab.id !== activeTab} key={tab.id} value={tab.id}>
                 {tab.id === activeTab ? pageBody : null}
@@ -510,6 +552,7 @@ const filterTokenVariants = cva(
   },
 );
 
+/** Opción individual para filtros de tipo `select` o `combobox` en {@link UniversalFilterBar}. */
 export interface FilterTokenSelectOption {
   readonly value: string;
   readonly label: string;
@@ -517,6 +560,7 @@ export interface FilterTokenSelectOption {
   readonly keywords?: string | undefined;
 }
 
+/** Definición declarativa de un control de filtro soportado por {@link UniversalFilterBar}. */
 export interface FilterTokenDef {
   readonly id: string;
   readonly label: string;
@@ -889,23 +933,51 @@ function OverflowTokensControl({
   );
 }
 
+/** Propiedades de configuración para la barra responsiva de filtros {@link UniversalFilterBar}. */
 export interface UniversalFilterBarProps {
+  /** Valor actual de la búsqueda libre principal. */
   readonly searchValue?: string | undefined;
+  /** Placeholder del campo de búsqueda principal. */
   readonly searchPlaceholder?: string | undefined;
+  /** Lista opcional de sugerencias rápidas mostradas bajo el buscador. */
   readonly searchSuggestions?: readonly string[] | undefined;
+  /** Callback de cambio de la búsqueda principal. */
   readonly onSearchChange?: ((value: string) => void) | undefined;
+  /** Lista ordenada de tokens de filtro mostrados o movidos al popover de desborde. */
   readonly tokens: ReadonlyArray<FilterTokenDef>;
+  /** Fila secundaria opcional renderizada bajo los tokens. */
   readonly secondaryRow?: ReactNode | undefined;
+  /** Cantidad total filtrada mostrada junto al descriptor. */
   readonly totalCount: number | null | undefined;
+  /** Sustantivo plural/singular mostrado junto a `totalCount`. */
   readonly countLabel?: string | undefined;
+  /** Indica si existen filtros activos para resaltar el botón de limpieza. */
   readonly hasActiveFilters?: boolean | undefined;
+  /** Acción para limpiar la búsqueda y todos los filtros activos. */
   readonly onClearAll?: (() => void) | undefined;
+  /** Manejador opcional de exportación a Excel. */
   readonly onExportExcel?: (() => void) | undefined;
+  /** Manejador opcional de exportación a PDF. */
   readonly onExportPdf?: (() => void) | undefined;
+  /** Deshabilita los botones de exportación cuando no hay resultados o hay un proceso activo. */
   readonly exportDisabled?: boolean | undefined;
+  /** Controles adicionales alineados en la zona de acciones. */
   readonly extraActions?: ReactNode | undefined;
 }
 
+/**
+ * Barra de filtros adaptable en hasta dos filas con medición automática de desborde hacia un popover `Más`.
+ *
+ * @example
+ * ```tsx
+ * <UniversalFilterBar
+ *   onSearchChange={setSearch}
+ *   searchValue={search}
+ *   tokens={[]}
+ *   totalCount={0}
+ * />
+ * ```
+ */
 export function UniversalFilterBar({
   countLabel = "registros",
   exportDisabled = false,
@@ -989,6 +1061,7 @@ export function UniversalFilterBar({
     setVisibleCount((prev) => (prev === nextVisible ? prev : nextVisible));
   }, [tokens.length]);
 
+  // Sincroniza el corte visible antes del pintado cuando cambia el ancho o la lista de tokens
   useLayoutEffect(() => {
     computeVisibleCount();
     const container = measureRef.current;
@@ -1043,6 +1116,7 @@ export function UniversalFilterBar({
             ))}
             {hiddenTokens.length > 0 ? <OverflowTokensControl hiddenTokens={hiddenTokens} /> : null}
 
+            {/* Clon invisible utilizado para medir qué chips caben en el límite vertical de dos filas */}
             {isMultiRowBar ? (
               <div
                 aria-hidden="true"
@@ -1159,6 +1233,14 @@ const splitRightVariants = cva("col-span-12 min-w-0 lg:border-l lg:border-border
   defaultVariants: { ratio: "7-5" },
 });
 
+/**
+ * Contenedor dividido en columna principal (3/5) y columna secundaria sticky (2/5) para formularios o detalle.
+ *
+ * @example
+ * ```tsx
+ * <UniversalSplitLayout main={<div />} side={<div />} />
+ * ```
+ */
 export function UniversalSplitLayout({
   left,
   ratio = "7-5",
@@ -1176,15 +1258,25 @@ export function UniversalSplitLayout({
   );
 }
 
+/** Propiedades de configuración para el diálogo modal estándar {@link UniversalModalLayout}. */
 export interface UniversalModalLayoutProps {
+  /** Controla la visibilidad del diálogo. */
   readonly open: boolean;
+  /** Callback invocado al abrir o cerrar el diálogo. */
   readonly onOpenChange: (open: boolean) => void;
+  /** Título mostrado en la cabecera del diálogo. */
   readonly title: string;
+  /** Subtítulo descriptivo opcional bajo el título. */
   readonly subtitle?: string | undefined;
+  /** Insignia opcional alineada junto al título. */
   readonly headerBadge?: ReactNode | undefined;
+  /** Pie opcional con botones de acción alineados. */
   readonly footer?: ReactNode | undefined;
+  /** Ancho máximo del modal (`md`, `lg`, `xl`). */
   readonly size?: "md" | "lg" | "xl" | undefined;
+  /** Referencia opcional al elemento que recuperará el foco al cerrar el diálogo. */
   readonly returnFocusRef?: RefObject<HTMLElement | null> | undefined;
+  /** Contenido principal desplazable del modal. */
   readonly children: ReactNode;
 }
 
@@ -1199,6 +1291,16 @@ const modalSizeVariants = cva("max-h-[85vh] overflow-y-auto", {
   defaultVariants: { size: "lg" },
 });
 
+/**
+ * Diálogo modal accesible con restauración explícita de foco al cerrar.
+ *
+ * @example
+ * ```tsx
+ * <UniversalModalLayout open={open} onOpenChange={setOpen} title="Confirmación">
+ *   <p>Contenido del diálogo</p>
+ * </UniversalModalLayout>
+ * ```
+ */
 export function UniversalModalLayout({
   children,
   footer,
@@ -1247,12 +1349,26 @@ export function UniversalModalLayout({
 // 5. UNIVERSAL MASTER-DETAIL & SIDE INSPECTOR LAYOUT
 // ============================================================================
 
+/** Propiedades de configuración para el esquema maestro-detalle {@link UniversalMasterDetail}. */
 export interface UniversalMasterDetailProps {
+  /** Panel inspector lateral renderizado junto al contenido principal. */
   readonly inspector: ReactNode;
+  /** Listado o contenido maestro que conserva el ancho restante. */
   readonly children: ReactNode;
+  /** Clases CSS adicionales para el contenedor flexible. */
   readonly className?: string | undefined;
 }
 
+/**
+ * Disposición maestro-detalle que muestra listado e inspector lado a lado en escritorio o apilados en pantalla angosta.
+ *
+ * @example
+ * ```tsx
+ * <UniversalMasterDetail inspector={selected ? <div /> : null}>
+ *   <div />
+ * </UniversalMasterDetail>
+ * ```
+ */
 export function UniversalMasterDetail({
   children,
   className,
@@ -1266,27 +1382,56 @@ export function UniversalMasterDetail({
   );
 }
 
+/** Propiedades de configuración para el panel inspector lateral {@link UniversalInspectorLayout}. */
 export interface UniversalInspectorLayoutProps {
+  /** Indica si el inspector debe permanecer abierto. */
   readonly open: boolean;
+  /** Callback invocado al solicitar apertura o cierre del inspector. */
   readonly onOpenChange: (open: boolean) => void;
+  /** Título visible de la cabecera del inspector. */
   readonly title: string;
+  /** Subtítulo técnico opcional bajo el título. */
   readonly subtitle?: string | undefined;
+  /** Insignia opcional junto al título. */
   readonly headerBadge?: ReactNode | undefined;
+  /** Botones rápidos ubicados junto al control de cierre. */
   readonly headerActions?: ReactNode | undefined;
+  /** Bloque adicional opcional bajo la cabecera. */
   readonly headerExtra?: ReactNode | undefined;
+  /** Etiqueta accesible para el elemento `<aside>`. */
   readonly ariaLabel?: string | undefined;
+  /** Pie fijo opcional en la parte inferior del inspector. */
   readonly footer?: ReactNode | undefined;
+  /** Navega al registro anterior cuando se muestra en contexto de lista. */
   readonly onPrevious?: (() => void) | undefined;
+  /** Navega al registro siguiente cuando se muestra en contexto de lista. */
   readonly onNext?: (() => void) | undefined;
+  /** Habilita el botón de navegación al elemento anterior. */
   readonly hasPrevious?: boolean | undefined;
+  /** Habilita el botón de navegación al elemento siguiente. */
   readonly hasNext?: boolean | undefined;
+  /** Indicador textual de posición actual dentro de la lista. */
   readonly positionLabel?: string | undefined;
+  /** Referencia opcional al elemento que recuperará el foco al cerrar. */
   readonly returnFocusRef?: RefObject<HTMLElement | null> | undefined;
+  /** Controla si el cuerpo central incorpora desplazamiento vertical automático. */
   readonly scrollableBody?: boolean | undefined;
+  /** Clases CSS adicionales para el contenedor `<aside>`. */
   readonly className?: string | undefined;
+  /** Contenido principal del inspector. */
   readonly children: ReactNode;
 }
 
+/**
+ * Panel lateral derecho animado con navegación entre registros, cierre por Escape y desmontaje diferido.
+ *
+ * @example
+ * ```tsx
+ * <UniversalInspectorLayout onOpenChange={setOpen} open={open} title="Detalle">
+ *   <p>Información</p>
+ * </UniversalInspectorLayout>
+ * ```
+ */
 export function UniversalInspectorLayout({
   ariaLabel,
   children,
@@ -1310,6 +1455,7 @@ export function UniversalInspectorLayout({
   const [rendered, setRendered] = useState(open);
   const asideRef = useRef<HTMLElement | null>(null);
 
+  // Mantiene montado el nodo durante la animación de salida antes de retirarlo del DOM
   if (open && !rendered) {
     setRendered(true);
   }
@@ -1339,6 +1485,7 @@ export function UniversalInspectorLayout({
     }, 0);
   }, [onOpenChange, returnFocusRef]);
 
+  // Cierra el inspector con Escape salvo que un portal o diálogo hijo ya haya consumido la tecla
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {

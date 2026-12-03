@@ -76,6 +76,12 @@ function publicFailure(error: unknown): ApplicationError {
       );
 }
 
+/**
+ * Vista tabular paginada de donativos con filtros combinados, panel inspector y exportación Excel/PDF.
+ *
+ * @param props - Propiedades opcionales del componente.
+ * @param props.service - Servicio de aplicación inyectable (por defecto usa `window.lobbyControl.donativos`).
+ */
 export function DonativosPage({
   service: suppliedService,
 }: {
@@ -135,6 +141,7 @@ export function DonativosPage({
   ]);
 
   const load = useCallback(async () => {
+    // Evita condiciones de carrera cuando cambian paginación o filtros antes de responder una consulta previa.
     const version = ++requestVersion.current;
     setLoading(true);
     setError(null);
@@ -307,6 +314,7 @@ export function DonativosPage({
           totalCount={result?.total ?? null}
           onExportExcel={() => {
             if (!result?.items.length) return;
+            // Captura la página y filtros actuales en cierre para que el modal exporte una foto consistente.
             const currentResult = result;
             const activeFilters = debouncedFilters;
             const activeSummary = describeActiveFilterTokens(filterTokens, [

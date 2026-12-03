@@ -3,13 +3,25 @@ import { useState } from "react";
 
 const LONG_MATTER_THRESHOLD = 400;
 
+/** Propiedades de {@link MateriaDetailBlock}. */
 export interface MateriaDetailBlockProps {
   readonly materia?: string | null | undefined;
   readonly detalleMateria?: string | null | undefined;
+  /** Renderiza la salida dentro de `<dt>`/`<dd>` para integrarse en listas de definición `<dl>`. */
   readonly asDefinitionList?: boolean | undefined;
+  /** Ocupa todo el alto flexible disponible dentro de un panel lateral con scroll interno. */
   readonly fillHeight?: boolean | undefined;
 }
 
+/**
+ * Bloque reutilizable para mostrar la especificación completa de una materia y su clasificación.
+ *
+ * @param props - Textos de materia y modo de presentación según contenedor modal o lateral.
+ * @example
+ * ```tsx
+ * <MateriaDetailBlock detalleMateria={item.detalleMateria} fillHeight materia={item.materia} />
+ * ```
+ */
 export function MateriaDetailBlock({
   asDefinitionList = false,
   detalleMateria,
@@ -22,6 +34,7 @@ export function MateriaDetailBlock({
   const showSecondaryCategory = Boolean(primary && category && primary !== category);
   const isLong = effectivePrimary.length > LONG_MATTER_THRESHOLD;
 
+  // Vincula el estado expandido al texto vigente para colapsar automáticamente al cambiar de registro.
   const [expandedText, setExpandedText] = useState<string | null>(null);
   const expanded = expandedText === effectivePrimary;
 

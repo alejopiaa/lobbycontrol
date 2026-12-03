@@ -123,10 +123,17 @@ function computeInitials(displayName?: string | null): string {
   return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
 }
 
+/**
+ * Barra lateral de navegación principal agrupada por secciones y filtrada según el rol activo.
+ *
+ * @param props - Propiedades de la barra lateral.
+ * @param props.onOpenProfileModal - Callback que abre el selector de perfil y representación activa.
+ */
 export function AppRail({ onOpenProfileModal }: { readonly onOpenProfileModal: () => void }) {
   const { session } = useSession();
   const { summary } = useDashboard();
   const { pathname } = useLocation();
+  // Oculta las rutas administrativas mientras el administrador opera bajo una representación delegada.
   const isAdmin = session?.role === "Administrador" && !session.representation;
 
   const visibleItems = RAIL_ITEMS.filter((item) => !item.adminOnly || isAdmin);
@@ -142,6 +149,7 @@ export function AppRail({ onOpenProfileModal }: { readonly onOpenProfileModal: (
   const renderItem = (item: RailNavItem) => {
     const Icon = item.icon;
     const badge = getBadgeCount(item.id);
+    // La ruta raíz usa coincidencia exacta (end) para no quedar marcada en subrutas.
     const isActive = item.end
       ? pathname === item.path
       : pathname === item.path || pathname.startsWith(`${item.path}/`);

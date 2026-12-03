@@ -3,16 +3,29 @@ import { Check, Copy } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { copyTextToClipboard } from "./copy-to-clipboard";
 
+/** Propiedades de {@link CopyableFolio}. */
 export interface CopyableFolioProps {
   readonly folio: string | null | undefined;
+  /** Texto mostrado cuando no existe un folio válido. */
   readonly fallback?: string | undefined;
   readonly className?: string | undefined;
+  /** Detiene la propagación del clic hacia filas o tarjetas contenedoras. */
   readonly stopPropagation?: boolean | undefined;
+  /** Mantiene visible el ícono de copia en reposo sin esperar hover. */
   readonly showIdleIcon?: boolean | undefined;
+  /** Renderiza únicamente el botón con ícono sin texto visible del folio. */
   readonly iconOnly?: boolean | undefined;
 }
 
-/** Folio monoespaciado que se copia al portapapeles con un clic. */
+/**
+ * Folio monoespaciado reutilizable que copia su identificador al portapapeles al hacer clic.
+ *
+ * @param props - Configuración visual y de copia del folio.
+ * @example
+ * ```tsx
+ * <CopyableFolio folio={row.folio} showIdleIcon />
+ * ```
+ */
 export function CopyableFolio({
   className,
   fallback = "Sin folio",
@@ -35,6 +48,7 @@ export function CopyableFolio({
 
   const handleCopy = useCallback(
     async (event: MouseEvent<HTMLButtonElement>) => {
+      // Evita activar manejadores onClick de filas o tarjetas padre al copiar un folio inline.
       if (stopPropagation) event.stopPropagation();
       if (!clean) return;
       const copiedOk = await copyTextToClipboard(clean);

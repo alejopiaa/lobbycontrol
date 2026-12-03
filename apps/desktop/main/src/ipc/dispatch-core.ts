@@ -9,40 +9,65 @@ import {
   type ResultEnvelope,
 } from "@lobbycontrol/contracts";
 import { randomUUID } from "node:crypto";
+import { isTrustedApplicationUrl } from "../security-policy.js";
 import { OperationRegistry } from "./operation-registry.js";
 
 const maximumMessageBytes = 1024 * 1024;
 
+/** Metadatos del remitente extraídos desde el evento IPC para verificar su origen. */
 export interface DispatchCaller {
+  /** Identificador del `webContents` que invoca la operación. */
   readonly webContentsId: number;
+  /** Indica si la llamada proviene del frame principal de la ventana y no de un iframe embebido. */
   readonly isMainFrame: boolean;
+  /** Indica si la sesión asociada corresponde a la sesión autorizada del shell. */
   readonly trustedSession: boolean;
+  /** URL actual cargada en el frame invocador. */
   readonly url: string;
 }
 
+/** Contexto de ejecución entregado a cada manejador de operación IPC. */
 export interface OperationContext {
+  /** Identificador único enviado por el cliente para trazabilidad y cancelación. */
   readonly requestId: string;
+  /** Identificador de correlación generado por el dispatcher para auditoría de errores. */
   readonly correlationId: string;
+  /** Identificador `webContents.id` propietario de la solicitud. */
   readonly ownerId: number;
+  /** Señal abortada automáticamente por timeout o por invocación de `operation.cancel`. */
   readonly signal: AbortSignal;
+  /** Marca la operación como confirmada para evitar abortos posteriores y detener su temporizador. */
   markCommitted(): void;
 }
 
+/** Firma estándar de los manejadores registrados en el dispatcher IPC. */
 export type OperationHandler = (
   context: OperationContext,
   payload: unknown,
 ) => Promise<unknown> | unknown;
 
+/** Dependencias requeridas para instanciar el dispatcher IPC central. */
 export interface DispatcherDependencies {
+  /** Mapa parcial de manejadores indexado por identificador de operación. */
   readonly handlers: Readonly<Partial<Record<OperationId, OperationHandler>>>;
+  /** Registro opcional de operaciones en vuelo para cancelar o prevenir duplicados. */
   readonly registry?: OperationRegistry;
+  /** Callback invocado ante fallos internos o incumplimiento del contrato de salida. */
   readonly onInternalError?: (correlationId: string, operationId: OperationId) => void;
 }
 
+/**
+ * Error controlado cuyo código y mensaje pueden devolverse al renderer dentro de un `ResultEnvelope`.
+ */
 export class PublicOperationError extends Error {
   readonly code: string;
   readonly retryable: boolean;
 
+  /**
+   * @param code - Código de error público estable para la UI.
+   * @param message - Mensaje seguro para mostrar al usuario.
+   * @param retryable - Indica si el cliente puede reintentar la operación.
+   */
   constructor(code: string, message: string, retryable = false) {
     super(message);
     this.name = "PublicOperationError";
@@ -62,13 +87,7 @@ function failure(
 }
 
 function isTrustedCaller(caller: DispatchCaller): boolean {
-  if (!caller.isMainFrame || !caller.trustedSession) return false;
-  try {
-    const url = new URL(caller.url);
-    return url.protocol === "app:" && url.hostname === "lobbycontrol";
-  } catch {
-    return false;
-  }
+  return caller.isMainFrame && caller.trustedSession && isTrustedApplicationUrl(caller.url);
 }
 
 function serializedBytes(value: unknown): number {
@@ -79,6 +98,13 @@ function serializedBytes(value: unknown): number {
   }
 }
 
+/**
+ * Construye el despachador IPC que valida origen, tamaño de mensaje, contratos Zod,
+ * concurrencia de `requestId` y timeouts por operación.
+ *
+ * @param dependencies - Manejadores registrados, registro de operaciones y hook de error interno.
+ * @returns Función asíncrona que procesa un mensaje IPC crudo y retorna un `ResultEnvelope`.
+ */
 export function createDispatcher(dependencies: DispatcherDependencies) {
   const registry = dependencies.registry ?? new OperationRegistry();
 
@@ -156,6 +182,7 @@ export function createDispatcher(dependencies: DispatcherDependencies) {
       },
     };
 
+    // Los manejadores deben respetar signal.aborted; si abortó en segundo plano se descarta su salida.
     try {
       const data = await handler(context, requestResult.data.payload);
       if (controller.signal.aborted) {

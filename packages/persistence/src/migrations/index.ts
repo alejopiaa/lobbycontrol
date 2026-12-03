@@ -13,6 +13,12 @@ const migrations: Readonly<Record<DatabaseName, readonly ImmutableMigration[]>> 
   local: Object.freeze([local001Initial, local002PublicationMetadata]),
 });
 
+/**
+ * Devuelve la lista ordenada de migraciones inmutables asociadas a una base de la generación.
+ *
+ * @param database - Nombre lógico de la base (`data`, `users`, `app` o `local`).
+ * @returns Arreglo congelado de migraciones versionadas aplicables en orden secuencial.
+ */
 export function migrationsFor(database: DatabaseName): readonly ImmutableMigration[] {
   return migrations[database];
 }

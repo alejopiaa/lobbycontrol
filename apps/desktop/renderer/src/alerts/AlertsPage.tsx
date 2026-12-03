@@ -90,6 +90,12 @@ function failure(caught: unknown): ApplicationError {
       );
 }
 
+/**
+ * Página de gestión y consulta de alertas con pestañas de pendientes e historial, filtros y acciones en lote.
+ *
+ * @param props - Propiedades de configuración de la vista.
+ * @param props.gateway - Adaptador de alertas inyectable (por defecto consume `window.lobbyControl.alerts`).
+ */
 export function AlertsPage({
   gateway = defaultGateway,
 }: {
@@ -123,6 +129,7 @@ export function AlertsPage({
     }
   }, [service]);
 
+  // Reconsulta las alertas cuando cambia la representación activa porque el alcance se filtra en backend.
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {

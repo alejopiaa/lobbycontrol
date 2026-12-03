@@ -69,19 +69,37 @@ function failure(caught: unknown): ApplicationError {
       );
 }
 
+/**
+ * Propiedades del contenido de audiencias publicadas reutilizable de forma autónoma o embebida.
+ */
 export interface PublicadasTabContentProps {
+  /** Servicio de aplicación inyectable para pruebas o contextos aislados. */
   readonly service?: PublicadasApplicationService | undefined;
+  /** Folio inicial para abrir o enfocar al montar la vista. */
   readonly initialFolio?: string | undefined;
+  /** Filtro relacionado sincronizado desde otra pestaña o vista padre. */
   readonly relatedFilter?: string | undefined;
+  /** Estado de filtros controlado externamente por un contenedor superior. */
   readonly externalFilterState?: UseQueryFiltersResult<SolicitudesFilterState> | undefined;
+  /** Número de página controlado externamente. */
   readonly controlledPage?: number | undefined;
+  /** Notifica cambios de página cuando el paginador es controlado. */
   readonly onControlledPageChange?: ((page: number) => void) | undefined;
+  /** Limpia filtros externos compartidos desde el contenedor padre. */
   readonly onClearExternalFilters?: (() => void) | undefined;
+  /** Propaga la selección de una relación cruzada hacia el contenedor. */
   readonly onSelectRelated?: ((label: string) => void) | undefined;
+  /** Informa el total de registros tras cada consulta. */
   readonly onTotalChange?: ((total: number) => void) | undefined;
+  /** Navega a la solicitud de origen asociada al folio indicado. */
   readonly onOpenSolicitudFolio?: ((folio: string) => void) | undefined;
 }
 
+/**
+ * Vista tabular y de detalle para audiencias publicadas con exportación a Excel y PDF.
+ *
+ * @param props - Configuración de filtros, servicio y callbacks de navegación.
+ */
 export function PublicadasTabContent({
   controlledPage,
   externalFilterState,
@@ -126,6 +144,7 @@ export function PublicadasTabContent({
 
   const requestVersion = useRef(0);
   const detailTrigger = useRef<HTMLButtonElement | null>(null);
+  // Almacena el último callback en ref para evitar re-disparar la carga si cambia su identidad.
   const onTotalChangeRef = useRef(onTotalChange);
   useEffect(() => {
     onTotalChangeRef.current = onTotalChange;
@@ -169,6 +188,7 @@ export function PublicadasTabContent({
   ]);
 
   const load = useCallback(async () => {
+    // Descarta respuestas de consultas obsoletas si el usuario cambia filtros antes de terminar.
     const version = ++requestVersion.current;
     setLoading(true);
     setError(null);
@@ -225,6 +245,7 @@ export function PublicadasTabContent({
   const hasDetail = Boolean(selected);
 
   const columns = useMemo<ReadonlyArray<EditorialColumnDef<PublicadaListItem>>>(() => {
+    // Estrecha columnas y oculta materia cuando el panel lateral de detalle está abierto.
     const personWidthClass = !hasDetail ? "lg:w-44 xl:w-56" : undefined;
     return [
       {
@@ -510,6 +531,12 @@ export function PublicadasTabContent({
   );
 }
 
+/**
+ * Página independiente para consultar y exportar audiencias publicadas.
+ *
+ * @param props - Propiedades de la página.
+ * @param props.service - Servicio opcional inyectado para pruebas.
+ */
 export function PublicadasPage({
   service,
 }: {

@@ -52,6 +52,13 @@ function publicFailure(caught: unknown): ApplicationError {
       );
 }
 
+/**
+ * Proveedor global del resumen de escritorio, analítica y catálogo de filtros compartido entre módulos.
+ *
+ * @param props - Propiedades del proveedor de contexto.
+ * @param props.children - Subárbol que consume `useDashboard` o `useOptionalDashboard`.
+ * @param props.service - Servicio de dashboard inyectable para pruebas unitarias.
+ */
 export function DashboardProvider({
   children,
   service: suppliedService,
@@ -87,6 +94,7 @@ export function DashboardProvider({
     }
   }, [service]);
 
+  // Difiere la recarga un tick para evitar ejecutar IPC síncronamente dentro del ciclo de render al cambiar de perfil.
   useEffect(() => {
     const reloadTimer = window.setTimeout(() => void reload(), 0);
     return () => window.clearTimeout(reloadTimer);
@@ -105,6 +113,7 @@ export function DashboardProvider({
 
   const ensureFilterCatalog = useCallback(async () => {
     if (filterCatalog !== null) return;
+    // Reutiliza la promesa en vuelo para evitar solicitudes duplicadas desde múltiples filtros simultáneos.
     if (catalogPromiseRef.current) return catalogPromiseRef.current;
 
     setCatalogLoading(true);
@@ -158,6 +167,17 @@ export function DashboardProvider({
   return <DashboardContext.Provider value={value}>{children}</DashboardContext.Provider>;
 }
 
+/**
+ * Hook que accede al contexto obligatorio del escritorio (`summary`, analítica y catálogo de filtros).
+ *
+ * @returns Estado y acciones del escritorio provistos por `DashboardProvider`.
+ * @throws Si se invoca fuera de un `DashboardProvider`.
+ *
+ * @example
+ * ```tsx
+ * const { summary, reload } = useDashboard();
+ * ```
+ */
 // El hook comparte el módulo con su provider para usar exactamente el mismo contexto.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useDashboard(): DashboardContextValue {
@@ -166,6 +186,16 @@ export function useDashboard(): DashboardContextValue {
   return value;
 }
 
+/**
+ * Variante segura de `useDashboard` que devuelve `null` si el componente se renderiza fuera del proveedor.
+ *
+ * @returns Contexto del escritorio o `null` cuando no hay proveedor ancestro.
+ *
+ * @example
+ * ```tsx
+ * const dashboard = useOptionalDashboard();
+ * ```
+ */
 // eslint-disable-next-line react-refresh/only-export-components
 export function useOptionalDashboard(): DashboardContextValue | null {
   return useContext(DashboardContext);

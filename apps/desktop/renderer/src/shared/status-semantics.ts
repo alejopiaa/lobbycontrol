@@ -15,12 +15,24 @@ const REQUEST_STATUS_TONES: Readonly<Record<string, SemanticTone>> = {
   Derivado: "info",
 };
 
+/**
+ * Mapea un estado textual de registro al tono semántico visual correspondiente.
+ *
+ * @param status - Etiqueta de estado cruda proveniente de la base de datos.
+ * @returns Tono visual compatible con indicadores y chips de `@lobbycontrol/ui`.
+ */
 export function resolveStatusTone(status: string | null | undefined): SemanticTone {
   if (!status) return "neutral";
   const normalized = status.trim();
   return REQUEST_STATUS_TONES[normalized] ?? "neutral";
 }
 
+/**
+ * Resuelve el tono visual a partir de abreviaturas o descripciones de cumplimiento temporal.
+ *
+ * @param compliance - Código o texto de cumplimiento (`DDP`, `RDP`, `RFP`, `FDP`, etc.).
+ * @returns Tono semántico de peligro, advertencia, éxito o neutro.
+ */
 export function resolveComplianceTone(compliance: string | null | undefined): SemanticTone {
   if (!compliance) return "neutral";
   const upper = compliance.toUpperCase();
@@ -47,10 +59,22 @@ function normalizeOptionalDate(value: string | null | undefined): string | null 
   return trimmed;
 }
 
+/**
+ * Verifica si una cadena representa una fecha utilizable descartando marcadores vacíos comunes.
+ *
+ * @param value - Cadena de fecha o marcador de ausencia (`"-"`, `"---"`, `"null"`).
+ * @returns `true` cuando contiene una fecha no vacía válida para evaluación.
+ */
 export function hasValidDateValue(value: string | null | undefined): boolean {
   return normalizeOptionalDate(value) !== null;
 }
 
+/**
+ * Formatea un monto numérico entero como moneda local chilena (`CLP`) sin decimales.
+ *
+ * @param amount - Monto numérico opcional.
+ * @returns Cadena formateada con símbolo monetario o `"$ 0"` ante valores inválidos.
+ */
 export function formatClpCurrency(amount: number | null | undefined): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) return "$ 0";
   return new Intl.NumberFormat("es-CL", {
@@ -60,6 +84,12 @@ export function formatClpCurrency(amount: number | null | undefined): string {
   }).format(amount);
 }
 
+/**
+ * Convierte fechas ISO (`YYYY-MM-DD`) al formato corto `DD-MM-YYYY`.
+ *
+ * @param value - Cadena de fecha original.
+ * @returns Fecha reformateada o `"—"` si está vacía.
+ */
 export function formatShortDate(value: string | null | undefined): string {
   if (!value) return "—";
   const trimmed = value.trim();
@@ -70,6 +100,12 @@ export function formatShortDate(value: string | null | undefined): string {
   return trimmed;
 }
 
+/**
+ * Formatea fecha y hora (`DD-MM-YYYY HH:mm`), agregando `(s/h)` si no incluye componente horario.
+ *
+ * @param value - Marca temporal o fecha ISO opcional.
+ * @returns Fecha y hora legible para celdas y paneles de detalle.
+ */
 export function formatShortDateTime(value: string | null | undefined): string {
   if (!value || !value.trim()) return "—";
   const trimmed = value.trim();
@@ -81,12 +117,24 @@ export function formatShortDateTime(value: string | null | undefined): string {
   return `${datePart} (s/h)`;
 }
 
+/**
+ * Extrae y devuelve únicamente la hora `HH:mm` desde una cadena temporal.
+ *
+ * @param value - Cadena con marca horaria o fecha-hora completa.
+ * @returns Hora `HH:mm` o `"—"` si está ausente.
+ */
 export function formatTimeLabel(value: string | null | undefined): string {
   if (!value) return "—";
   const timeMatch = /(\d{2}:\d{2})/.exec(value.trim());
   return timeMatch?.[1] ?? value.trim();
 }
 
+/**
+ * Calcula porcentajes enteros cuya suma exacta es 100 usando el método Hare-Niemeyer (resto mayor).
+ *
+ * @param counts - Conteos numéricos no negativos por categoría.
+ * @returns Arreglo paralelo de porcentajes enteros ajustados al 100 % total.
+ */
 export function computeHareNiemeyerPercentages(counts: ReadonlyArray<number>): number[] {
   const total = counts.reduce((sum, n) => sum + Math.max(0, n), 0);
   if (total <= 0) return counts.map(() => 0);
@@ -98,6 +146,7 @@ export function computeHareNiemeyerPercentages(counts: ReadonlyArray<number>): n
   });
 
   let remaining = 100 - exact.reduce((sum, entry) => sum + entry.floorVal, 0);
+  // Asigna los puntos residuales por truncamiento entero empezando por los restos decimales más altos.
   const byRemainder = [...exact].sort((a, b) => b.remainder - a.remainder);
   for (const item of byRemainder) {
     if (remaining <= 0) break;
@@ -108,24 +157,36 @@ export function computeHareNiemeyerPercentages(counts: ReadonlyArray<number>): n
   return exact.map((item) => item.floorVal);
 }
 
+/** Códigos estandarizados de cumplimiento temporal de solicitudes y publicaciones. */
 export type SolicitudComplianceCode = "DDP" | "FDP" | "RDP" | "RFP";
 
+/** Resultado formateado de cumplimiento temporal listo para tabla y tooltip. */
 export interface SolicitudComplianceDisplay {
   readonly code: SolicitudComplianceCode;
+  /** Fecha de referencia acompañada del delta en días hábiles. */
   readonly detail: string;
+  /** Explicación extendida con fecha límite y margen o atraso en días hábiles. */
   readonly tooltip: string;
   readonly tone: SemanticTone;
 }
 
+/** Campos mínimos requeridos para calcular el cumplimiento de una solicitud. */
 export interface SolicitudComplianceInput {
   readonly status?: string | null | undefined;
   readonly complianceStatus?: string | null | undefined;
   readonly responseDate?: string | null | undefined;
   readonly responseDeadline?: string | null | undefined;
   readonly publicationDeadline?: string | null | undefined;
+  /** Días hábiles precalculados cuando falta una de las fechas para recalcular en cliente. */
   readonly businessDaysToRespond?: number | null | undefined;
 }
 
+/**
+ * Formatea una fecha ISO (`YYYY-MM-DD`) en versión compacta `DD-MM-YY` para celdas estrechas.
+ *
+ * @param value - Cadena de fecha original.
+ * @returns Fecha abreviada con año de dos dígitos o `"—"`.
+ */
 export function formatCompactShortDate(value: string | null | undefined): string {
   if (!value) return "—";
   const trimmed = value.trim();
@@ -165,6 +226,13 @@ function describeBusinessDaysTooltip(
     : `${prefix} · ${absDays} ${unit} fuera de plazo (límite ${deadlineText})`;
 }
 
+/**
+ * Evalúa código, tono, detalle y tooltip de cumplimiento temporal según estado y fecha límite.
+ *
+ * @param input - Datos de fechas, estado y cumplimiento previo de la solicitud.
+ * @param options - Modo de evaluación (`solicitudes` o `por-publicar`) y fecha actual opcional.
+ * @returns Descriptor completo para renderizar badge y detalle de plazo.
+ */
 export function resolveSolicitudCompliance(
   input: SolicitudComplianceInput,
   options?: {
@@ -221,6 +289,7 @@ export function resolveSolicitudCompliance(
   const referenceIso = normalizeOptionalDate(input.responseDate);
   const diffDays =
     referenceIso && deadline ? diffIsoChileanBusinessDays(referenceIso, deadline) : null;
+  // Invierte el signo cuando falta la fecha límite explícita: un retraso positivo representa margen negativo.
   const fallbackMargin =
     diffDays === null &&
     input.businessDaysToRespond !== null &&

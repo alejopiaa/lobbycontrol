@@ -3,19 +3,23 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { renderStructuredPdfBuffer } from "./pdf-template.js";
 
+/** Valores primitivos admitidos al serializar celdas en hojas de cálculo OOXML. */
 export type ExcelCellInput = string | number | boolean | null;
 
+/** Par etiqueta/valor incluido en la cabecera de resumen de un PDF estructurado. */
 export interface PdfSummaryItemInput {
   readonly label: string;
   readonly value: string;
 }
 
+/** Sección tabular de un documento PDF con encabezado, columnas y filas de texto. */
 export interface PdfSectionInput {
   readonly heading: string;
   readonly columns: readonly string[];
   readonly rows: readonly (readonly string[])[];
 }
 
+/** Modelo de entrada utilizado para renderizar reportes PDF tabulares. */
 export interface PdfDocumentModelInput {
   readonly title: string;
   readonly subtitle: string | null;
@@ -26,6 +30,12 @@ export interface PdfDocumentModelInput {
   readonly footerNote: string | null;
 }
 
+/**
+ * Antepone apóstrofe a cadenas iniciadas con operadores de hoja de cálculo para neutralizar inyección de fórmulas.
+ *
+ * @param value - Valor de celda previo a serialización XML.
+ * @returns Valor seguro que Excel interpreta siempre como texto literal.
+ */
 export function neutralizeSpreadsheetFormula(value: ExcelCellInput): ExcelCellInput {
   if (typeof value === "string" && /^[=+\-@\t\r]/.test(value)) {
     return `'${value}`;
@@ -33,6 +43,7 @@ export function neutralizeSpreadsheetFormula(value: ExcelCellInput): ExcelCellIn
   return value;
 }
 
+// Descarta bytes de control no válidos en XML 1.0 para evitar errores de apertura en Excel.
 function stripXmlControlChars(value: string): string {
   let out = "";
   for (let i = 0; i < value.length; i += 1) {
@@ -69,6 +80,7 @@ interface ZipEntry {
   readonly data: Buffer;
 }
 
+// Empaqueta archivos XML en contenedor ZIP estándar (Store/Deflate + CRC32) sin dependencias externas.
 function buildZipArchive(entries: readonly ZipEntry[]): Buffer {
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
@@ -203,6 +215,12 @@ function buildWorksheetXml(rows: readonly Record<string, ExcelCellInput>[]): str
 </worksheet>`;
 }
 
+/**
+ * Genera y escribe atómicamente un libro `.xlsx` con múltiples hojas a partir de arreglos homogéneos de filas.
+ *
+ * @param targetPath - Ruta de destino del archivo `.xlsx`.
+ * @param sheets - Mapa nombre-de-hoja a filas clave/valor.
+ */
 export function generateMultiSheetExcelWorkbookFile(
   targetPath: string,
   sheets: Readonly<Record<string, readonly Record<string, ExcelCellInput>[]>>,
@@ -234,6 +252,7 @@ ${worksheetOverrides}
 
   const workbookSheetsXml = sheetEntries
     .map(([name], idx) => {
+      // Sanea caracteres reservados y respeta el límite de 31 caracteres en nombres de pestaña OOXML.
       const safeName =
         name
           .replace(/[\\/?*[\]:]/g, " ")
@@ -292,6 +311,13 @@ ${worksheetRelsXml}
   writeFileAtomically(targetPath, zipBuffer);
 }
 
+/**
+ * Genera un libro `.xlsx` de una sola hoja delegando en el constructor multi-hoja.
+ *
+ * @param targetPath - Ruta final del archivo en disco.
+ * @param sheetName - Nombre deseado para la pestaña (sanitizado a máximo 31 caracteres).
+ * @param rows - Filas tabulares a escribir.
+ */
 export function generateExcelWorkbookFile(
   targetPath: string,
   sheetName: string,
@@ -305,6 +331,12 @@ export function generateExcelWorkbookFile(
   generateMultiSheetExcelWorkbookFile(targetPath, { [safeSheetName]: rows });
 }
 
+/**
+ * Renderiza un modelo estructurado en PDF y lo persiste atómicamente en `targetPath`.
+ *
+ * @param targetPath - Ruta destino del archivo `.pdf`.
+ * @param model - Definición completa del documento PDF tabular.
+ */
 export function generateStructuredPdfFile(targetPath: string, model: PdfDocumentModelInput): void {
   const buffer = renderStructuredPdfBuffer(model);
   writeFileAtomically(targetPath, buffer);

@@ -21,40 +21,81 @@ import { cn } from "./utils.js";
 
 const features = tableFeatures({ rowSortingFeature });
 
+/** Definición de columna tipada para {@link UniversalTableLayout}. */
 export interface EditorialColumnDef<T> {
+  /** Identificador único de la columna y clave enviada al ordenamiento externo. */
   readonly id: string;
+  /** Título principal de la cabecera. */
   readonly header: string;
+  /** Subtítulo opcional mostrado debajo de la cabecera. */
   readonly subHeader?: string | undefined;
+  /** Clave del objeto fila utilizada como descriptor en TanStack Table. */
   readonly accessorKey?: (keyof T & string) | undefined;
+  /** Habilita el ciclo de ordenamiento al pulsar la cabecera cuando hay `onSortingChange`. */
   readonly sortable?: boolean | undefined;
+  /** Clases de ancho (por ejemplo `w-40`); fuerza `table-fixed` automático si está presente. */
   readonly widthClass?: string | undefined;
+  /** Alineación horizontal del contenido de cabecera y celdas. */
   readonly align?: "left" | "center" | "right" | undefined;
+  /** Aplica fuente monoespaciada a las celdas de la columna. */
   readonly mono?: boolean | undefined;
+  /** Renderizador personalizado del contenido de cada celda. */
   readonly renderCell: (row: T, index: number) => ReactNode;
 }
 
+/** Estado de ordenamiento activo controlado externamente por la tabla. */
 export interface TableSortState {
+  /** Identificador de la columna ordenada. */
   readonly id: string;
+  /** `true` para orden descendente; `false` para ascendente. */
   readonly desc: boolean;
 }
 
+/** Propiedades de configuración para el componente de tabla {@link UniversalTableLayout}. */
 export interface UniversalTableLayoutProps<T extends RowData> {
+  /** Columnas visibles en orden de renderizado. */
   readonly columns: ReadonlyArray<EditorialColumnDef<T>>;
+  /** Filas de la página actual. */
   readonly rows: ReadonlyArray<T>;
+  /** Selector estable de identificador por fila. */
   readonly getRowKey: (row: T, index: number) => string;
+  /** Clave de la fila resaltada actualmente, si aplica. */
   readonly selectedRowKey?: string | null | undefined;
+  /** Sobrescribe la detección automática de `table-fixed`. */
   readonly fixedLayout?: boolean | undefined;
+  /** Manejador opcional de selección al hacer clic o activar la fila con teclado. */
   readonly onRowClick?: ((row: T) => void) | undefined;
+  /** Mensaje centrado mostrado cuando `rows` está vacío. */
   readonly emptyMessage: string;
+  /** Estado actual de ordenamiento aplicado. */
   readonly sorting?: TableSortState | undefined;
+  /** Callback invocado en el ciclo ascendente -> descendente -> sin orden. */
   readonly onSortingChange?: ((next: TableSortState | undefined) => void) | undefined;
+  /** Número de página actual (base 1). */
   readonly page?: number | undefined;
+  /** Cantidad máxima de registros por página. */
   readonly pageSize?: number | undefined;
+  /** Total global de elementos para calcular páginas y rango visible. */
   readonly totalItems?: number | undefined;
+  /** Callback ejecutado al navegar entre páginas. */
   readonly onPageChange?: ((nextPage: number) => void) | undefined;
+  /** Clases CSS adicionales para el contenedor de la tabla. */
   readonly className?: string | undefined;
 }
 
+/**
+ * Tabla tabular de diseño editorial con ordenamiento controlado y paginación integrada.
+ *
+ * @example
+ * ```tsx
+ * <UniversalTableLayout
+ *   columns={[{ id: "folio", header: "Folio", renderCell: (r) => r.folio }]}
+ *   emptyMessage="Sin registros"
+ *   getRowKey={(r) => r.id}
+ *   rows={rows}
+ * />
+ * ```
+ */
 export function UniversalTableLayout<T extends RowData>({
   className,
   columns,
@@ -98,6 +139,7 @@ export function UniversalTableLayout<T extends RowData>({
     data: rows as T[],
     columns: tableColumns,
     getRowId: (originalRow, index) => getRowKey(originalRow, index),
+    // El ordenamiento se delega siempre al servidor o capa superior vía onSortingChange
     manualSorting: true,
     state: { sorting: sortingState },
   });
@@ -127,6 +169,7 @@ export function UniversalTableLayout<T extends RowData>({
   const rangeStart = safeTotal === 0 ? 0 : (safePage - 1) * safePageSize + 1;
   const rangeEnd = Math.min(safeTotal, safePage * safePageSize);
   const tableRows = table.getCoreRowModel().rows;
+  // Activa table-fixed cuando hay anchos explícitos para evitar que el contenido rompa proporciones
   const useFixedTable = fixedLayout ?? columns.some((col) => Boolean(col.widthClass));
 
   return (

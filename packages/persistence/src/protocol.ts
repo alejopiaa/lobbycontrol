@@ -44,6 +44,7 @@ import {
   type ViajeListQueryRecord,
 } from "./types.js";
 
+/** Unión discriminada de comandos y consultas aceptados por el worker aislado de persistencia. */
 export type PersistenceRequest =
   | { readonly id: string; readonly operation: "ping" }
   | { readonly id: string; readonly operation: "recover"; readonly rootDirectory: string }
@@ -459,6 +460,7 @@ export type PersistenceRequest =
       readonly operationId: string;
     };
 
+/** Sobre de respuesta emitido por el worker hacia el proceso principal de Electron. */
 export type PersistenceResponse =
   | { readonly id: string; readonly ok: true; readonly value: unknown }
   | {
@@ -1161,6 +1163,12 @@ function databaseField(record: Record<string, unknown>): DatabaseName {
   return value as DatabaseName;
 }
 
+/**
+ * Valida y normaliza una petición cruda recibida por el canal IPC/worker de persistencia.
+ *
+ * @param value - Carga útil desconocida deserializada del canal del proceso hijo.
+ * @returns Petición fuertemente tipada validada en campos, rangos y listas blancas.
+ */
 export function parsePersistenceRequest(value: unknown): PersistenceRequest {
   if (!isRecord(value)) throw new PersistenceError("REQUEST_INVALID", "La solicitud no es válida.");
   const id = stringField(value, "id");
@@ -1791,6 +1799,13 @@ export function parsePersistenceRequest(value: unknown): PersistenceRequest {
   throw new PersistenceError("OPERATION_NOT_ALLOWED", "La operación no está permitida.");
 }
 
+/**
+ * Enruta una petición validada hacia el repositorio o generador de archivos correspondiente.
+ *
+ * @param service - Fachada {@link PersistenceService} con los repositorios activos.
+ * @param request - Petición previamente validada por {@link parsePersistenceRequest}.
+ * @returns Resultado de dominio serializable devuelto al proceso principal.
+ */
 export async function executePersistenceRequest(
   service: PersistenceService,
   request: PersistenceRequest,
@@ -2037,6 +2052,12 @@ export async function executePersistenceRequest(
   }
 }
 
+/**
+ * Convierte errores internos de SQLite o persistencia en un par código/mensaje seguro para IPC.
+ *
+ * @param error - Excepción capturada durante el parseo o ejecución de una petición.
+ * @returns Objeto `{ code, message }` apto para respuesta hacia el proceso llamador.
+ */
 export function publicPersistenceError(error: unknown): { code: string; message: string } {
   if (error instanceof PersistenceError) return { code: error.code, message: error.message };
   if (error instanceof Error && error.message.trim()) {

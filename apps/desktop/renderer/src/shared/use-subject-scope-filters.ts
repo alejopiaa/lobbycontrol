@@ -8,8 +8,10 @@ import type { FilterTokenDef, FilterTokenSelectOption } from "@lobbycontrol/ui";
 import { useEffect, useMemo, useState } from "react";
 import { useOptionalDashboard } from "../dashboard/DashboardContext";
 
+/** Valores permitidos para filtrar vigencia de cargos en el catálogo. */
 export type ValidityValue = "" | "vigentes" | "no_vigentes";
 
+/** Forma común de filtros de alcance jerárquico y temporal compartida entre vistas. */
 export interface SubjectScopeState {
   readonly validity: string;
   readonly direction: string;
@@ -19,6 +21,7 @@ export interface SubjectScopeState {
   readonly dateTo: string;
 }
 
+/** Opciones de configuración para {@link useSubjectScopeFilters}. */
 export interface UseSubjectScopeFiltersOptions {
   readonly state: SubjectScopeState;
   readonly onChange: (patch: Partial<SubjectScopeState>) => void;
@@ -27,8 +30,11 @@ export interface UseSubjectScopeFiltersOptions {
   readonly includeSubject?: boolean | undefined;
   readonly includePosition?: boolean | undefined;
   readonly includeDateRange?: boolean | undefined;
+  /** Etiqueta prefijo mostrada en los tokens de fecha desde/hasta. */
   readonly dateRangeLabel?: string | undefined;
+  /** Catálogo pre-cargado inyectable para evitar llamadas IPC cuando la vista ya dispone de él. */
   readonly inlineCatalog?: readonly SujetoPasivoCatalogItem[] | undefined;
+  /** Permite desactivar la carga automática del catálogo desde dashboard IPC. */
   readonly autoLoadCatalog?: boolean | undefined;
 }
 
@@ -51,6 +57,16 @@ function filterByValidity(
   return items;
 }
 
+/**
+ * Construye los tokens de filtro en cascada (vigencia, dirección, sujeto pasivo, cargo y rango de fechas).
+ *
+ * @param options - Estado actual de filtros, mutador `onChange` y banderas de visibilidad de controles.
+ * @returns Arreglo de definiciones listo para pasar a `UniversalFilterBar`.
+ * @example
+ * ```tsx
+ * const tokens = useSubjectScopeFilters({ state: filters, onChange: patchFilters });
+ * ```
+ */
 export function useSubjectScopeFilters({
   autoLoadCatalog = true,
   dateRangeLabel = "Fecha",
@@ -82,6 +98,7 @@ export function useSubjectScopeFilters({
     if (!needsCatalog || !autoLoadCatalog) return;
     if (inlineCatalog !== undefined) return;
 
+    // Reutiliza el catálogo compartido de DashboardContext si está montado; de lo contrario carga uno propio.
     if (dashboard) {
       if (
         dashboard.filterCatalog === null &&
@@ -184,6 +201,7 @@ export function useSubjectScopeFilters({
             return;
           }
           const nextScoped = filterByValidity(resolvedCatalog, nextVal);
+          // Depura filtros subordinados incompatibles para evitar combinaciones vacías tras cambiar la vigencia.
           const nextDirection =
             state.direction &&
             nextScoped.some((row) => matchesDirection(row.position, state.direction))
@@ -337,6 +355,7 @@ export function useSubjectScopeFilters({
         value: state.dateFrom,
         maxDate: state.dateTo || undefined,
         onChange: (nextFrom) => {
+          // Descarta selecciones que invertirían el rango respecto a la fecha de término vigente.
           if (nextFrom && state.dateTo && nextFrom > state.dateTo) return;
           onChange({ dateFrom: nextFrom });
         },

@@ -220,6 +220,13 @@ function CatalogRowActions({
   );
 }
 
+/**
+ * Módulo completo de mesa de ayuda: bitácora paginada de atenciones, directorio de contactos con fusión,
+ * catálogos reordenables de categorías y direcciones, y exportación Excel/PDF.
+ *
+ * @param props - Propiedades opcionales del módulo.
+ * @param props.service - Servicio de aplicación inyectable para pruebas unitarias.
+ */
 export function HelpdeskPage({
   service: suppliedService,
 }: {
@@ -288,6 +295,7 @@ export function HelpdeskPage({
 
   const load = useCallback(
     async (forceSync = false) => {
+      // Descarta respuestas desfasadas si cambian los filtros o se fuerza sincronización antes de responder.
       const version = ++requestVersion.current;
       setLoading(true);
       setError(null);
@@ -328,6 +336,7 @@ export function HelpdeskPage({
     };
   }, [load, session?.representation?.rut]);
 
+  // Escucha altas creadas desde el cajón rápido lateral para refrescar la bitácora sin recargar la página.
   useEffect(() => {
     const onUpdated = () => {
       void load();

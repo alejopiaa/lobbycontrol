@@ -173,6 +173,7 @@ function normalizeOptionalDate(value: string | null | undefined): string | null 
   return trimmed;
 }
 
+// Calcula digest determinista sobre DDL y filas ordenadas para verificar integridad lógica independiente del archivo físico.
 function logicalDigest(handle: DatabaseSync, startedAt: number, limits: PersistenceLimits): string {
   const digest = crypto.createHash("sha256");
   const tables = handle
@@ -314,6 +315,7 @@ interface DataSearchCacheEntry {
   published?: readonly CachedPublishedSearchRow[];
 }
 
+/** Adaptador de acceso SQLite basado en `node:sqlite` con validación, migraciones, consultas de dominio y caché NFD. */
 export class NodeSqliteAdapter {
   private dataSearchCache: DataSearchCacheEntry | null = null;
 
@@ -408,6 +410,14 @@ export class NodeSqliteAdapter {
     });
   }
 
+  /**
+   * Clona `users.db` a staging y aplica una mutación de usuario validando política mínima de administración y unicidad.
+   *
+   * @param source - Ruta de `users.db` activa.
+   * @param destination - Ruta temporal `.db` en staging nombrada con UUID de operación.
+   * @param input - Operación create/update/delete solicitada y operador actual.
+   * @returns Nombre del archivo en staging, usuario resultante y si requiere reautenticación.
+   */
   public async stageAdminUserMutation(
     source: string,
     destination: string,
@@ -3253,6 +3263,7 @@ export class NodeSqliteAdapter {
     return "info";
   }
 
+  // Oculta tokens Bearer, cookies y rutas locales absolutas al exponer bitácoras en el inspector administrativo.
   private redactSensitiveText(text: string): string {
     return text
       .replace(
@@ -5656,6 +5667,7 @@ export class NodeSqliteAdapter {
     return String(result.lastInsertRowid);
   }
 
+  // Mantiene índice en memoria normalizado sin tildes e invalidado por tamaño, mtime y número de inodo.
   private getDataSearchCacheEntry(dataFile: string): DataSearchCacheEntry {
     const resolvedFile = path.resolve(dataFile);
     const stat = fs.statSync(resolvedFile);

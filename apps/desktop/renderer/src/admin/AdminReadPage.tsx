@@ -63,10 +63,12 @@ import { useDelayedLoading } from "../shared/use-delayed-loading";
 import { useInspectorNavigation } from "../shared/use-inspector-navigation";
 import { useQueryFilters } from "../shared/use-query-filters";
 import {
-  AdminModals,
   hasAuditIncompleteFields,
   hasAuditSnapshotDiscrepancy,
   isAuditLiveCheckActive,
+} from "./audit-utils";
+import {
+  AdminModals,
   type AdminConfirmModalState,
   type AuditFormState,
   type ExcelImportModalState,
@@ -373,6 +375,13 @@ function CollapsibleAuditSection({
   );
 }
 
+/**
+ * Página principal de administración: sincronización/importación, control semanal, usuarios,
+ * inspector de bases SQLite, estado de seguridad y visor de logs.
+ *
+ * @param props - Propiedades opcionales de configuración del componente.
+ * @param props.service - Servicio de aplicación inyectable (por defecto usa los canales IPC de `window.lobbyControl`).
+ */
 export function AdminReadPage({
   service: suppliedService,
 }: {
@@ -492,6 +501,7 @@ export function AdminReadPage({
 
   const load = useCallback(
     async (forceSync = false, clearMutationFeedback = forceSync) => {
+      // Token incremental para descartar respuestas tardías ante cambios rápidos de filtros o pestañas.
       const version = ++requestVersion.current;
       setLoading(true);
       setError(null);
@@ -717,6 +727,7 @@ export function AdminReadPage({
     } catch (caught) {
       const nextError = failure(caught);
       setMutationError(nextError);
+      // Ante conflicto optimista cierra el formulario obsoleto y recarga la versión vigente desde remoto.
       if (nextError.code === "PUBLICATION_CONFLICT") {
         setAuditModalOpen(false);
         await load(true, false);

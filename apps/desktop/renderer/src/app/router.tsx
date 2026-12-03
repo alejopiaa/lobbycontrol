@@ -4,6 +4,7 @@ import { NotFoundPage } from "./NotFoundPage";
 import { RouteErrorFallback } from "./RouteErrorFallback";
 import { ShellLayout } from "./ShellLayout";
 
+/** Árbol declarativo de rutas del shell con carga diferida (`lazy`) para dividir los chunks por módulo. */
 export const routes: RouteObject[] = [
   {
     path: "/",
@@ -100,4 +101,5 @@ export const routes: RouteObject[] = [
   },
 ];
 
+/** Enrutador hash usado para resolver rutas SPA bajo el protocolo estático `app://`. */
 export const appRouter = createHashRouter(routes);

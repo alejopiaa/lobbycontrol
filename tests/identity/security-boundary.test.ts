@@ -31,7 +31,10 @@ describe("frontera de autenticación", () => {
     expect(mainIdentity).toMatch(/nodeIntegration:\s*false/);
     expect(mainIdentity).toMatch(/will-navigate/);
     expect(mainIdentity).toMatch(/will-redirect/);
+    expect(mainIdentity).toMatch(/will-frame-navigate/);
     expect(mainIdentity).toMatch(/setWindowOpenHandler/);
+    expect(mainIdentity).toMatch(/webviewTag:\s*false/);
+    expect(mainIdentity).toMatch(/will-attach-webview/);
     expect(mainIdentity).toMatch(/setPermissionRequestHandler/);
     expect(mainIdentity).toMatch(/safeStorage/);
   });

@@ -26,12 +26,20 @@ function isPersistenceResponse(value: unknown): value is PersistenceResponse {
   );
 }
 
+/**
+ * Cliente del proceso principal que gestiona el ciclo de vida y la mensajería solicitud/respuesta
+ * contra el `utilityProcess` aislado de persistencia SQLite.
+ */
 export class PersistenceUtilityClient {
   private child: UtilityProcess | null = null;
+  // Memoriza el arranque en curso para evitar bifurcaciones simultáneas si llegan varias consultas al inicio.
   private startPromise: Promise<void> | null = null;
   private stopped = false;
   private readonly pending = new Map<string, PendingRequest>();
 
+  /**
+   * Inicia el proceso hijo aislado de persistencia si no está activo y espera su confirmación `ping`.
+   */
   public async start(): Promise<void> {
     if (this.child) return;
     if (this.startPromise) return this.startPromise;
@@ -57,6 +65,13 @@ export class PersistenceUtilityClient {
     }
   }
 
+  /**
+   * Envía una operación serializable al `utilityProcess` de persistencia y espera su respuesta correlacionada.
+   *
+   * @param request - Carga de operación sin `id` (el cliente asigna un UUID único por llamada).
+   * @param timeoutMs - Tiempo máximo de espera antes de abortar y terminar el proceso hijo bloqueado.
+   * @returns Valor devuelto por el manejador de persistencia al resolverse la operación.
+   */
   public async request(
     request: PersistenceRequestWithoutId,
     timeoutMs = 120_000,
@@ -71,6 +86,7 @@ export class PersistenceUtilityClient {
     if (!activeChild) throw new Error("Persistencia no está iniciada.");
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
+      // Termina el proceso hijo ante timeout para evitar que un bloqueo de SQLite deje colgadas futuras operaciones.
       const timeout = setTimeout(() => {
         this.pending.delete(id);
         activeChild.kill();
@@ -81,6 +97,9 @@ export class PersistenceUtilityClient {
     });
   }
 
+  /**
+   * Detiene el proceso hijo de persistencia y rechaza todas las solicitudes pendientes en vuelo.
+   */
   public stop(): void {
     this.stopped = true;
     this.child?.kill();

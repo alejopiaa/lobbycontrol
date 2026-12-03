@@ -15,20 +15,24 @@ import {
   type SnapshotTransport,
 } from "./types.js";
 
+/** Puerto de red autenticado con soporte opcional de cuerpos en streaming (`duplex`). */
 export interface AuthorizedFetchPort {
   request(input: string | URL, init: RequestInit & { readonly duplex?: "half" }): Promise<Response>;
 }
 
+/** Configuración base de origen, sitio y carpeta relativa en SharePoint para snapshots y mutaciones. */
 export interface SharePointPublicationConfiguration {
   readonly siteOrigin: string;
   readonly siteUrl?: string;
   readonly folderServerRelativeUrl: string;
 }
 
+/** Configuración extendida para el transporte basado en lista SharePoint. */
 export interface SharePointListMutationConfiguration extends SharePointPublicationConfiguration {
   readonly mutationListTitle: string;
 }
 
+/** Tamaño máximo permitido del JSON serializado en cada mutación remota (256 KB). */
 export const MAX_MUTATION_PAYLOAD_BYTES = 256 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 
@@ -36,6 +40,7 @@ function escapeOData(value: string): string {
   return value.replaceAll("'", "''");
 }
 
+// Valida HTTPS, mismo origen y ausencia de segmentos "." / ".." para prevenir path traversal o SSRF.
 function assertConfiguration(
   configuration: SharePointPublicationConfiguration,
 ): Readonly<SharePointPublicationConfiguration> & {
@@ -257,6 +262,7 @@ abstract class SharePointTransportBase {
   }
 }
 
+/** Transporte SharePoint REST para lectura, subida/descarga en streaming y CAS de manifiestos de snapshot. */
 export class SharePointSnapshotTransport
   extends SharePointTransportBase
   implements SnapshotTransport
@@ -326,6 +332,7 @@ export class SharePointSnapshotTransport
     }
   }
 
+  /** Publica atómicamente `manifest` usando `overwrite=false` en creación inicial o `If-Match` en actualización. */
   public async compareAndSwapManifest(
     kind: SnapshotKind,
     expectedEtag: string,
@@ -503,6 +510,7 @@ function mutationReceipt(row: SharePointMutationRow): MutationReceipt {
   });
 }
 
+/** Transporte de mutaciones remotas respaldado por ítems de una lista SharePoint con control ETag. */
 export class SharePointListMutationTransport<TPayload>
   extends SharePointTransportBase
   implements MutationTransport<TPayload>
@@ -764,6 +772,7 @@ export class SharePointListMutationTransport<TPayload>
   }
 }
 
+/** Estructura persistida por entidad dentro de archivos JSON en la carpeta remota de mutaciones. */
 export interface FolderMutationEntityRecord {
   readonly schemaVersion: 1;
   readonly operationId: string;

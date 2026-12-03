@@ -1,5 +1,4 @@
 import type {
-  AdminReadResult,
   AdminUserCreateInput,
   DataImportResult,
   InternalRole,
@@ -8,114 +7,56 @@ import type {
 import { Button, Input, Select, UniversalModalLayout } from "@lobbycontrol/ui";
 import { AlertTriangle, CheckCircle2, FileSpreadsheet } from "lucide-react";
 import type { FormEvent } from "react";
+import {
+  AUDIT_REQUEST_FIELDS,
+  extractAuditYmd,
+  getAuditFieldDelta,
+  hasAuditIncompleteFields,
+  hasAuditSnapshotDiscrepancy,
+  isAuditLiveCheckActive,
+  isAuditPriorDateEdit,
+} from "./audit-utils";
+import type { AuditFormState, AuditNumericFieldKey, AuditSnapshot } from "./audit-utils";
 
+export type { AuditFormState, AuditNumericFieldKey, AuditSnapshot } from "./audit-utils";
+
+/** Etapa visual del flujo modal de importación de libros Excel. */
 export type ExcelImportPhase = "confirm" | "running" | "done" | "error";
 
+/** Estado y callbacks del modal genérico de confirmación para acciones administrativas. */
 export interface AdminConfirmModalState {
+  /** Controla la visibilidad del diálogo de confirmación. */
   readonly open: boolean;
+  /** Título mostrado en la cabecera del diálogo. */
   readonly title: string;
+  /** Mensaje descriptivo de la acción a confirmar. */
   readonly description: string;
+  /** Texto del botón de confirmación. */
   readonly confirmLabel: string;
+  /** Cuando es `true`, estiliza la acción y el botón con variante destructiva. */
   readonly destructive?: boolean;
+  /** Manejador invocado al confirmar la acción. */
   readonly onConfirm: () => void;
 }
 
+/** Estado del modal multipaso para seleccionar, validar e importar libros `.xlsx`. */
 export interface ExcelImportModalState {
+  /** Controla la visibilidad del modal de importación. */
   readonly open: boolean;
+  /** Fase actual del asistente (`confirm`, `running`, `done` o `error`). */
   readonly phase: ExcelImportPhase;
+  /** Nombre del archivo `.xlsx` seleccionado por el usuario. */
   readonly fileName: string | null;
+  /** Identificador temporal (`fg_...`) autorizado por diálogo nativo para leer el archivo. */
   readonly grantId: string | null;
+  /** Porcentaje numérico de avance mostrado durante `running`. */
   readonly progress: number;
+  /** Etiqueta textual de la etapa de importación en curso. */
   readonly stageLabel: string;
+  /** Resumen de registros insertados/actualizados y generación instalada al completar. */
   readonly result: DataImportResult | null;
+  /** Mensaje de error mostrado cuando la fase pasa a `error`. */
   readonly errorMessage: string | null;
-}
-
-export interface AuditFormState {
-  readonly id: string | null;
-  readonly expectedEtag: string | null;
-  readonly initialStatus?: string | null;
-  readonly initialOccurredAt?: string | null;
-  readonly occurredAt: string;
-  readonly entered: number | null;
-  readonly accepted: number | null;
-  readonly rejected: number | null;
-  readonly suspended: number | null;
-  readonly cancelled: number | null;
-  readonly delegated: number | null;
-  readonly published: number | null;
-  readonly status: string;
-}
-
-export const AUDIT_REQUEST_FIELDS = [
-  ["entered", "Ingresadas"],
-  ["accepted", "Aceptadas"],
-  ["rejected", "Rechazadas"],
-  ["suspended", "Suspendidas"],
-  ["cancelled", "Canceladas"],
-  ["delegated", "Encomendadas"],
-] as const;
-
-export const AUDIT_NUMERIC_FIELDS = [...AUDIT_REQUEST_FIELDS, ["published", "Publicadas"]] as const;
-
-export type AuditNumericFieldKey = (typeof AUDIT_NUMERIC_FIELDS)[number][0];
-export type AuditSnapshot = AdminReadResult["auditSnapshot"];
-
-export function extractAuditYmd(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
-  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
-  const dmyMatch = /^(\d{2})[/-](\d{2})[/-](\d{4})/.exec(trimmed);
-  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
-  return null;
-}
-
-export function getLocalTodayYmd(now: Date = new Date()): string {
-  const y = String(now.getFullYear());
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-export function isAuditPriorDateEdit(
-  form: Pick<AuditFormState, "id" | "occurredAt" | "initialOccurredAt">,
-  todayYmd: string = getLocalTodayYmd(),
-): boolean {
-  if (!form.id) return false;
-  const recordYmd = extractAuditYmd(form.initialOccurredAt ?? form.occurredAt);
-  return Boolean(recordYmd && recordYmd < todayYmd);
-}
-
-export function isAuditLiveCheckActive(
-  form: Pick<AuditFormState, "id" | "initialStatus" | "occurredAt" | "initialOccurredAt">,
-  todayYmd: string = getLocalTodayYmd(),
-): boolean {
-  if (!form.id) return true;
-  if (form.initialStatus === "Cerrado") return false;
-  return !isAuditPriorDateEdit(form, todayYmd);
-}
-
-export function getAuditFieldDelta(value: number, systemValue: number): number {
-  return Math.max(0, Math.trunc(value)) - Math.max(0, Math.trunc(systemValue));
-}
-
-export function hasAuditIncompleteFields(
-  form: Pick<AuditFormState, AuditNumericFieldKey>,
-): boolean {
-  return AUDIT_NUMERIC_FIELDS.some(([fieldKey]) => form[fieldKey] === null);
-}
-
-export function hasAuditSnapshotDiscrepancy(
-  form: Pick<AuditFormState, AuditNumericFieldKey>,
-  snapshot: AuditSnapshot | null | undefined,
-): boolean {
-  if (!snapshot) return false;
-  return AUDIT_NUMERIC_FIELDS.some(([fieldKey]) => {
-    const val = form[fieldKey];
-    if (val === null) return false;
-    return getAuditFieldDelta(val, snapshot[fieldKey]) !== 0;
-  });
 }
 
 interface AdminModalsProps {
@@ -154,6 +95,11 @@ function parseAssistedRuts(raw: string | null | undefined): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Conjunto de modales administrativos: control semanal, CRUD de usuarios, importación Excel y confirmaciones.
+ *
+ * @param props - Estado controlado, snapshots de validación y callbacks de mutación del módulo administrativo.
+ */
 export function AdminModals({
   auditForm,
   auditModalOpen,
@@ -219,6 +165,7 @@ export function AdminModals({
       ...auditForm,
       [fieldKey]: nextValue,
     };
+    // Degrada automáticamente el estado a "En revisión" si el cambio rompe el cuadre mientras estaba "Cerrado".
     const shouldForceReview =
       auditLiveCheckActive &&
       draftForm.status === "Cerrado" &&
@@ -596,6 +543,7 @@ export function AdminModals({
       <UniversalModalLayout
         open={excelImportState.open}
         onOpenChange={(open) => {
+          // Impide cerrar el modal mientras el proceso de importación e instalación atómica está en curso.
           if (!open && excelImportState.phase !== "running") {
             onCloseExcelImport();
           }

@@ -1,5 +1,6 @@
 import { architectureMetadata, type ImmutableMigration } from "../types.js";
 
+/** Migración inicial inmutable de la base `app` (ETags, categorías, bitácora, contactos, auditoría, catálogo de direcciones y configuración). */
 export const app001Initial: ImmutableMigration = Object.freeze({
   version: 1,
   name: "001-initial-app",

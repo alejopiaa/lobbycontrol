@@ -153,6 +153,13 @@ function resolveCountTone(
   return count > 0 ? positiveTone : zeroTone;
 }
 
+/**
+ * Página de generación de reportes RAP tabulares y consolidados en PDF o Excel.
+ *
+ * @param props - Dependencias opcionales inyectables para consulta y correlativos.
+ * @param props.solicitudesService - Servicio de solicitudes usado en consultas y exportaciones.
+ * @param props.alertsGateway - Gateway usado para consultar y administrar la secuencia RAP.
+ */
 export function ReportsPage({
   alertsGateway,
   solicitudesService: suppliedSolicitudesService,
@@ -219,6 +226,7 @@ export function ReportsPage({
   }, [alertsService, setForm]);
 
   useEffect(() => {
+    // Difiere la lectura inicial del correlativo y la re-sincroniza si cambia la representación activa.
     const timer = window.setTimeout(() => void loadSequence(), 0);
     return () => window.clearTimeout(timer);
   }, [loadSequence, session?.representation?.rut]);
@@ -255,6 +263,7 @@ export function ReportsPage({
       status: regularStatuses.length === 1 && !includesPendingPub ? (regularStatuses[0] ?? "") : "",
       ...(multiStatusMode ? { statuses: [...regularStatuses] } : {}),
       ...(includesPendingPub ? { pendingPublication: true } : {}),
+      // Evalúa el rango de fechas contra el vencimiento propio del estado de cada fila.
       pendingPublicationDateMode: "by_status_deadline",
       validity,
       dateFrom: filters.dateFrom,
@@ -299,6 +308,7 @@ export function ReportsPage({
             missingCount,
           ]);
           if (lastExcludedNoticeKeyRef.current !== noticeKey) {
+            // Evita repetir el toast informativo mientras no cambien los filtros ni el total omitido.
             lastExcludedNoticeKeyRef.current = noticeKey;
             notify.info(
               missingCount === 1
@@ -332,6 +342,7 @@ export function ReportsPage({
   ]);
 
   useEffect(() => {
+    // Ejecuta la consulta en una microtareas y avanza requestVersion al desmontar para cancelar lecturas en curso.
     let active = true;
     void Promise.resolve().then(() => {
       if (active) void fetchFilteredSolicitudes();
@@ -468,6 +479,7 @@ export function ReportsPage({
             const percent = 35 + Math.round((idx / groups.length) * 60);
             updateProgress(percent, `Generando ${group.name} (${idx + 1} de ${groups.length})...`);
 
+            // Valida el esquema del documento antes de consumir un folio RAP para no desperdiciar correlativos si falla.
             const previewModel = buildSubjectRapPdfDocumentModel({
               group,
               rapCode: previewRapCode,
@@ -525,6 +537,7 @@ export function ReportsPage({
                 : `Se generaron ${generatedFiles} archivos PDF (${codeRange}) con ${generatedRequests} solicitudes en la carpeta seleccionada.`,
           };
         } finally {
+          // Libera siempre el permiso temporal del directorio y sincroniza el próximo correlativo disponible.
           await solicitudesService.releaseFileGrant(directoryGrantId).catch(() => undefined);
           await loadSequence();
         }

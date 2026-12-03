@@ -13,6 +13,12 @@ import type { ReactNode } from "react";
 import logoSecum from "../assets/logo_secum.png";
 import { useSession } from "./SessionContext";
 
+/**
+ * Compuerta de sesión que renderiza estados de carga, error de directorio o inicio de sesión antes de montar la app.
+ *
+ * @param props - Propiedades de la compuerta.
+ * @param props.children - Rutas protegidas que solo se montan con sesión activa.
+ */
 export function SessionGate({ children }: { readonly children: ReactNode }) {
   const { cancelLogin, directory, error, login, retry, session, status } = useSession();
 

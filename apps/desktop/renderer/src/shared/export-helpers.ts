@@ -2,11 +2,22 @@ import type { PdfDocumentModel } from "@lobbycontrol/contracts";
 import type { FilterTokenDef } from "@lobbycontrol/ui";
 import { formatShortDate } from "./status-semantics";
 
+/** Límite por defecto de filas exportables en reportes tabulares PDF. */
 export const PDF_MAX_EXPORT_ROWS = 500;
+/** Longitud máxima de texto permitida por celda en documentos PDF. */
 export const MAX_PDF_CELL_LENGTH = 2_000;
+/** Límite máximo de filas soportado al exportar planillas Excel. */
 export const EXCEL_MAX_EXPORT_ROWS = 100_000;
+/** Tamaño de página usado al recopilar registros por lotes para exportación. */
 export const EXPORT_PAGE_BATCH_SIZE = 100;
 
+/**
+ * Recorta y sanea un texto para ajustarse al límite máximo de una celda o campo PDF.
+ *
+ * @param value - Texto original opcional.
+ * @param maxLength - Longitud máxima permitida tras recortar espacios.
+ * @returns Cadena recortada con puntos suspensivos si excede el tope.
+ */
 export function clipPdfText(
   value: string | null | undefined,
   maxLength = MAX_PDF_CELL_LENGTH,
@@ -17,6 +28,12 @@ export function clipPdfText(
   return `${clean.slice(0, maxLength - 3).trimEnd()}...`;
 }
 
+/**
+ * Normaliza todos los campos textuales de un modelo PDF dentro de los límites aceptados por el contrato IPC.
+ *
+ * @param model - Modelo PDF sin recortar.
+ * @returns Nuevo modelo con títulos, resúmenes, columnas y celdas acotados.
+ */
 export function sanitizePdfDocumentModel(model: PdfDocumentModel): PdfDocumentModel {
   return {
     ...model,
@@ -37,6 +54,12 @@ export function sanitizePdfDocumentModel(model: PdfDocumentModel): PdfDocumentMo
   };
 }
 
+/**
+ * Une líneas no vacías con saltos de línea para celdas multilínea en exportaciones.
+ *
+ * @param parts - Fragmentos de texto opcionales.
+ * @returns Cadena combinada omitiendo valores nulos o en blanco.
+ */
 export function joinCellLines(...parts: ReadonlyArray<string | null | undefined>): string {
   return parts
     .map((part) => (typeof part === "string" ? part.trim() : ""))
@@ -44,6 +67,12 @@ export function joinCellLines(...parts: ReadonlyArray<string | null | undefined>
     .join("\n");
 }
 
+/**
+ * Resume en una línea legible los pares etiqueta/valor con filtro activo.
+ *
+ * @param entries - Pares ordenados `[etiqueta, valor]`.
+ * @returns Descripción separada por puntos medios o `"Sin filtros"`.
+ */
 export function describeActiveFilters(
   entries: ReadonlyArray<readonly [string, string | null | undefined]>,
 ): string {
@@ -54,6 +83,13 @@ export function describeActiveFilters(
   return active.length > 0 ? active.join(" · ") : "Sin filtros";
 }
 
+/**
+ * Genera el resumen textual de filtros activos a partir de tokens de `UniversalFilterBar`.
+ *
+ * @param tokens - Definición de controles de filtro de la vista.
+ * @param extraEntries - Filtros adicionales fuera de `tokens` (ej. selectores secundarios).
+ * @returns Texto resumido para mostrar en el modal de confirmación y encabezados exportados.
+ */
 export function describeActiveFilterTokens(
   tokens: ReadonlyArray<FilterTokenDef>,
   extraEntries: ReadonlyArray<readonly [string, string | null | undefined]> = [],
@@ -97,6 +133,12 @@ export function describeActiveFilterTokens(
   return active.length > 0 ? active.join(" · ") : "Sin filtros";
 }
 
+/**
+ * Recopila filas paginadas desde el backend hasta completar el máximo solicitado para exportar.
+ *
+ * @param options - Estado actual de paginación, tope de filas, callback de progreso y lector por página.
+ * @returns Colección recortada al máximo efectivo y bandera que indica si hubo truncamiento.
+ */
 export async function collectFilteredRows<T>(options: {
   readonly currentItems: readonly T[];
   readonly currentPage: number;
@@ -123,6 +165,7 @@ export async function collectFilteredRows<T>(options: {
   const totalPages = Math.max(1, Math.ceil(targetCount / EXPORT_PAGE_BATCH_SIZE));
   const collected: T[] = [];
 
+  // Solicita lotes de 4 páginas en paralelo para acelerar cargas grandes sin saturar IPC ni SQLite.
   for (let startPage = 1; startPage <= totalPages; startPage += 4) {
     const batchPages: number[] = [];
     for (let p = startPage; p < startPage + 4 && p <= totalPages; p += 1) {

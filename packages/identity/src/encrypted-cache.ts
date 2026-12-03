@@ -6,6 +6,7 @@ import { IdentityError, type SafeStoragePort } from "./types.js";
 
 const maximumCacheBytes = 16 * 1024 * 1024;
 
+// Escribe primero en archivo temporal con permiso 0600, sincroniza a disco y reemplaza atómicamente.
 function writeAtomic(file: string, value: Buffer): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
@@ -19,15 +20,18 @@ function writeAtomic(file: string, value: Buffer): void {
   fs.renameSync(temporary, file);
 }
 
+/** Plugin de persistencia cifrada para la caché de tokens de MSAL sobre `SafeStoragePort`. */
 export class EncryptedMsalCachePlugin implements ICachePlugin {
   public constructor(
     private readonly file: string,
     private readonly safeStorage: SafeStoragePort,
   ) {}
 
+  /** Verifica que el backend de cifrado del sistema operativo esté operativo y no sea texto plano. */
   public async assertAvailable(): Promise<void> {
     const available = await this.safeStorage.isAsyncEncryptionAvailable();
     const backend = this.safeStorage.getSelectedStorageBackend?.();
+    // Rechaza basic_text porque no ofrece cifrado respaldado por llavero del sistema operativo.
     if (!available || backend === "basic_text") {
       throw new IdentityError(
         "AUTH_SECURE_STORAGE_UNAVAILABLE",
@@ -49,6 +53,7 @@ export class EncryptedMsalCachePlugin implements ICachePlugin {
     try {
       const decrypted = await this.safeStorage.decryptStringAsync(encrypted);
       context.tokenCache.deserialize(decrypted.result);
+      // Re-cifra inmediatamente si el proveedor OS indica migración o rotación de clave interna.
       if (decrypted.shouldReEncrypt) await this.persist(decrypted.result);
     } catch (error) {
       if (error instanceof IdentityError) throw error;

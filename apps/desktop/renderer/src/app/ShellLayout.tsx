@@ -39,6 +39,10 @@ function formatLiveClock(date: Date): string {
   return `${capitalized} · ${timePart}`;
 }
 
+/**
+ * Contenedor principal autenticado: barra lateral, cabecera con reloj y estado de sincronización,
+ * área de rutas (`Outlet`), cajón rápido de asistencia y modal de representación.
+ */
 export function ShellLayout() {
   const { pathname } = useLocation();
   const { logout, session } = useSession();
@@ -51,6 +55,7 @@ export function ShellLayout() {
   const isAdminSimulatingSubject =
     session?.role === "Administrador" && Boolean(session.representation);
 
+  // Habilita el atajo global Ctrl+Shift+A únicamente cuando el usuario opera como administrador sin delegación.
   useEffect(() => {
     const interval = window.setInterval(() => {
       setNow(new Date());
@@ -58,6 +63,7 @@ export function ShellLayout() {
     return () => window.clearInterval(interval);
   }, []);
 
+  // Habilita el atajo global Ctrl+Shift+A únicamente cuando el usuario opera como administrador sin delegación.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.ctrlKey || !event.shiftKey) return;
@@ -157,6 +163,7 @@ export function ShellLayout() {
         </header>
 
         <main className="stable-scroll-gutter min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+          {/* Usa pathname como key para reiniciar la transición visual al navegar entre módulos. */}
           <div className="lc-route-enter min-w-0" key={pathname}>
             <Outlet />
           </div>

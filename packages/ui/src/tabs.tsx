@@ -4,6 +4,7 @@ import type { ComponentPropsWithoutRef, ElementRef } from "react";
 import { forwardRef, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "./utils.js";
 
+/** Contenedor raíz de pestañas accesibles basado en Radix Tabs. */
 export const Tabs = TabsPrimitive.Root;
 
 const tabsListVariants = cva("inline-flex items-baseline", {
@@ -43,6 +44,19 @@ interface PillGeometry {
   readonly height: number;
 }
 
+/**
+ * Lista de pestañas con indicador animado deslizante que mide el disparador activo vía observadores DOM.
+ *
+ * @example
+ * ```tsx
+ * <Tabs defaultValue="general">
+ *   <TabsList variant="editorial">
+ *     <TabsTrigger value="general">General</TabsTrigger>
+ *   </TabsList>
+ *   <TabsContent value="general">Contenido</TabsContent>
+ * </Tabs>
+ * ```
+ */
 export const TabsList = forwardRef<
   ElementRef<typeof TabsPrimitive.List>,
   ComponentPropsWithoutRef<typeof TabsPrimitive.List> & VariantProps<typeof tabsListVariants>
@@ -91,6 +105,7 @@ export const TabsList = forwardRef<
     );
   }, [variant]);
 
+  // Observa cambios en data-state (cambio de pestaña) y redimensionados para mantener alineada la píldora activa
   useLayoutEffect(() => {
     measureActiveTrigger();
     if (variant !== "subtle" && variant !== "editorial") return;
@@ -149,6 +164,7 @@ export const TabsList = forwardRef<
 });
 TabsList.displayName = TabsPrimitive.List.displayName;
 
+/** Botón disparador de pestaña compatible con las variantes visuales `editorial` y `subtle`. */
 export const TabsTrigger = forwardRef<
   ElementRef<typeof TabsPrimitive.Trigger>,
   ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger> & VariantProps<typeof tabsTriggerVariants>
@@ -161,6 +177,7 @@ export const TabsTrigger = forwardRef<
 ));
 TabsTrigger.displayName = TabsPrimitive.Trigger.displayName;
 
+/** Panel de contenido asociado a un {@link TabsTrigger}. */
 export const TabsContent = forwardRef<
   ElementRef<typeof TabsPrimitive.Content>,
   ComponentPropsWithoutRef<typeof TabsPrimitive.Content>

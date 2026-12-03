@@ -46,6 +46,14 @@ function parseTabParam(raw: string | null, defaultTab: SolicitudesTab): Solicitu
   return defaultTab;
 }
 
+/**
+ * Contenedor unificado con pestañas compartidas (Solicitudes, Por Publicar, Publicadas y Tablero).
+ *
+ * @param props - Pestaña inicial y servicios inyectables opcionales.
+ * @param props.defaultTab - Pestaña seleccionada cuando la URL no define `tab`.
+ * @param props.solicitudesService - Servicio opcional para solicitudes y tablero.
+ * @param props.publicadasService - Servicio opcional para audiencias publicadas.
+ */
 export function SolicitudesShellPage({
   defaultTab = "solicitudes",
   publicadasService,
@@ -109,6 +117,7 @@ export function SolicitudesShellPage({
   useEffect(() => {
     const nextTab = parseTabParam(urlTabParam, defaultTab);
     const linkSignature = `${urlFolioParam}|${urlStatusParam}`;
+    // Aplica deep links de folio o estado solo cuando cambian respecto al último vínculo procesado.
     const hasNewDeepLink =
       (urlFolioParam !== "" || urlStatusParam !== "") &&
       linkSignature !== lastAppliedDeepLink.current;
@@ -196,6 +205,7 @@ export function SolicitudesShellPage({
     };
 
     const version = ++countVersionRef.current;
+    // Debounce corto para recalcular badges de pestañas inactivas sin duplicar la consulta de la pestaña visible.
     const timer = window.setTimeout(() => {
       const currentTab = activeTabRef.current;
       const jobs: Promise<void>[] = [];

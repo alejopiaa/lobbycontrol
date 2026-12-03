@@ -1,17 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+/** Opciones de configuración para {@link useQueryFilters}. */
 export interface UseQueryFiltersOptions<TFilters extends Record<string, string>> {
   readonly initialFilters: TFilters;
+  /** Valores iniciales opcionales que sobrescriben `initialFilters` antes de leer la URL. */
   readonly seedFilters?: Partial<TFilters> | undefined;
+  /** Mapa clave-de-filtro a nombre de parámetro en `URLSearchParams` para sincronización bidireccional. */
   readonly urlParamKeys?: Partial<Record<keyof TFilters & string, string>> | undefined;
+  /** Claves cuyo cambio actualiza `debouncedFilters` de forma diferida. */
   readonly debounceKeys?: ReadonlyArray<keyof TFilters & string> | undefined;
   readonly debounceMs?: number | undefined;
+  /** Callback ejecutado inmediatamente tras cualquier cambio para reiniciar a la página 1. */
   readonly onFiltersResetPage?: (() => void) | undefined;
 }
 
+/** Estado y mutadores devueltos por {@link useQueryFilters}. */
 export interface UseQueryFiltersResult<TFilters extends Record<string, string>> {
+  /** Estado inmediato para inputs controlados. */
   readonly filters: TFilters;
+  /** Estado estabilizado tras aplicar `debounceMs` a las claves configuradas. */
   readonly debouncedFilters: TFilters;
   readonly setFilter: <K extends keyof TFilters & string>(key: K, value: TFilters[K]) => void;
   readonly patchFilters: (patch: Partial<TFilters>) => void;
@@ -19,6 +27,19 @@ export interface UseQueryFiltersResult<TFilters extends Record<string, string>> 
   readonly activeCount: number;
 }
 
+/**
+ * Hook reutilizable para gestionar filtros tabulares con debounce selectivo y persistencia en query string.
+ *
+ * @param options - Filtros base, claves con debounce y mapeo opcional a parámetros de URL.
+ * @returns Estado inmediato, estado con debounce y acciones de actualización o limpieza.
+ * @example
+ * ```tsx
+ * const { filters, debouncedFilters, setFilter, clearAll } = useQueryFilters({
+ *   initialFilters: { search: "", status: "" },
+ *   debounceKeys: ["search"],
+ * });
+ * ```
+ */
 export function useQueryFilters<TFilters extends Record<string, string>>({
   debounceKeys = [],
   debounceMs = 300,
@@ -69,6 +90,7 @@ export function useQueryFilters<TFilters extends Record<string, string>>({
           changed = true;
         }
       }
+      // Usa replace para no apilar cada cambio de filtro en el historial de navegación.
       if (changed) setSearchParams(updated, { replace: true });
     },
     [initialFilters, searchParams, setSearchParams, urlParamKeys],

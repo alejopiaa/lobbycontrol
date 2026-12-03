@@ -14,7 +14,9 @@ import {
   type PersistenceLimits,
 } from "./types.js";
 
+/** Política de validación de confianza aplicada a `users.db` durante el arranque de generación. */
 export interface UsersBootstrapTrustPolicy {
+  /** Exige coincidencia de hash/digest (`expected-hashes`) o permite copia local sin hash prefijado en desarrollo. */
   readonly mode: "expected-hashes" | "dev-local-checkout";
   readonly expectedFileSha256?: string;
   readonly expectedLogicalDigest?: string;
@@ -22,6 +24,7 @@ export interface UsersBootstrapTrustPolicy {
   readonly requireUniqueEmails?: boolean;
 }
 
+/** Semilla inicial de ETag por entidad inyectada en `_entity_etags` de `app.db`. */
 export interface BootstrapEntityEtagSeed {
   readonly collection: string;
   readonly entityId: string;
@@ -30,6 +33,7 @@ export interface BootstrapEntityEtagSeed {
   readonly updatedAt: string;
 }
 
+/** Semilla inicial de estado de sincronización inyectada en `_publication_state` de `local.db`. */
 export interface BootstrapPublicationStateSeed {
   readonly kind: "data" | "users";
   readonly generation: number;
@@ -39,6 +43,7 @@ export interface BootstrapPublicationStateSeed {
   readonly updatedAt: string;
 }
 
+/** Parámetros para inicializar la primera generación versionada a partir de cuatro bases origen. */
 export interface BootstrapGenerationInput {
   readonly rootDirectory: string;
   readonly stagingDirectory: string;
@@ -48,13 +53,16 @@ export interface BootstrapGenerationInput {
   readonly seedEntityEtags?: readonly BootstrapEntityEtagSeed[];
   readonly seedPublicationStates?: readonly BootstrapPublicationStateSeed[];
   readonly receiptPath?: string;
+  /** Permite devolver éxito idempotente si la misma generación ya está activa y verificada. */
   readonly idempotent?: boolean;
 }
 
+/** Mapa de conteo de filas por tabla de usuario en una base SQLite. */
 export interface TableCountSnapshot {
   readonly [tableName: string]: number;
 }
 
+/** Evidencia criptográfica y conteos antes/después del staging para una base de la generación. */
 export interface DatabaseBootstrapEvidence {
   readonly database: DatabaseName;
   readonly sourceSha256: string;
@@ -66,6 +74,7 @@ export interface DatabaseBootstrapEvidence {
   readonly preservedExistingTables: boolean;
 }
 
+/** Resultado auditado de integridad, columnas requeridas y unicidad sobre `users.db`. */
 export interface UsersTrustVerification {
   readonly mode: UsersBootstrapTrustPolicy["mode"];
   readonly verified: boolean;
@@ -76,6 +85,7 @@ export interface UsersTrustVerification {
   readonly sourceLogicalDigest: string;
 }
 
+/** Recibo estructurado emitido al completar o confirmar idempotentemente un bootstrap. */
 export interface BootstrapGenerationReceipt {
   readonly schemaVersion: 1;
   readonly status: "bootstrapped" | "already-bootstrapped";
@@ -86,12 +96,14 @@ export interface BootstrapGenerationReceipt {
   readonly activeGeneration: ActiveGeneration;
 }
 
+/** Parámetros para restaurar el puntero activo hacia una generación previa en disco. */
 export interface RollbackGenerationInput {
   readonly rootDirectory: string;
   readonly targetGenerationId: string;
   readonly receiptPath?: string;
 }
 
+/** Evidencia emitida tras completar un rollback validado de generación activa. */
 export interface RollbackGenerationReceipt {
   readonly schemaVersion: 1;
   readonly status: "rolled-back";
@@ -101,6 +113,7 @@ export interface RollbackGenerationReceipt {
   readonly activeGeneration: ActiveGeneration;
 }
 
+// Crea un archivo temporal exclusivo, fuerza escritura a disco y reemplaza atómicamente el destino.
 function writeJsonAtomic(filePath: string, payload: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${crypto.randomUUID()}.tmp`;
@@ -307,6 +320,7 @@ function verifyUsersDirectoryTrust(
   }
 }
 
+/** Orquestador de inicialización verificada y rollback sobre generaciones SQLite locales. */
 export class GenerationBootstrapper {
   private readonly sqlite: NodeSqliteAdapter;
   private readonly generations: GenerationInstaller;
@@ -316,6 +330,12 @@ export class GenerationBootstrapper {
     this.generations = new GenerationInstaller(limits);
   }
 
+  /**
+   * Valida bases origen, migra en staging, instala la generación inicial y emite su recibo verificable.
+   *
+   * @param input - Rutas origen, directorio de generaciones, política de confianza y semillas opcionales.
+   * @returns Recibo con hashes, digests, conteos de tablas y descriptor de generación activa.
+   */
   public async bootstrap(input: BootstrapGenerationInput): Promise<BootstrapGenerationReceipt> {
     const recovered = this.generations.recover(input.rootDirectory);
     if (recovered) {
@@ -419,6 +439,7 @@ export class GenerationBootstrapper {
           ([tableName, count]) => stagedTableCounts[tableName] === count,
         );
         if (!preservedExistingTables) {
+          // Falla ante cualquier pérdida de filas en migraciones para impedir promover bases truncadas.
           throw new PersistenceError(
             "BOOTSTRAP_COUNT_MISMATCH",
             `La migración en staging alteró conteos de tablas preexistentes en ${name}.db.`,
@@ -467,6 +488,12 @@ export class GenerationBootstrapper {
     }
   }
 
+  /**
+   * Revierte `active.json` hacia una generación previa en disco verificando su integridad antes de confirmarla.
+   *
+   * @param input - Directorio raíz, identificador destino y ruta opcional de recibo.
+   * @returns Recibo con el identificador previo y la generación restaurada.
+   */
   public rollback(input: RollbackGenerationInput): RollbackGenerationReceipt {
     const previous = this.generations.recover(input.rootDirectory);
     const targetDir = path.join(input.rootDirectory, "generations", input.targetGenerationId);

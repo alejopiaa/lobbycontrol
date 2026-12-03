@@ -70,6 +70,7 @@ interface LocalMutationLedger {
   readonly entities: Record<string, string>;
 }
 
+// Transporte de respaldo local en JSON cuando no existe ruta remota de SharePoint configurada.
 class LocalFileMutationTransport implements MutationTransport<unknown> {
   public constructor(private readonly filePath: string) {}
 
@@ -162,10 +163,15 @@ class LocalFileMutationTransport implements MutationTransport<unknown> {
   }
 }
 
+/** Superficie de sincronización y publicación expuesta por el proceso principal. */
 export interface PublicationRuntime {
+  /** Obtiene el estado sincronizado actual de las generaciones `data` y `users`. */
   status(): Promise<readonly SynchronizationState[]>;
+  /** Consulta el historial paginado de sincronizaciones y publicaciones registradas. */
   history(limit: number, offset: number): Promise<unknown>;
+  /** Descarga, verifica e instala localmente la última generación remota disponible de `kind`. */
   synchronize(kind: SnapshotKind, signal: AbortSignal): Promise<SnapshotReceipt>;
+  /** Empaqueta, firma y publica un snapshot completo hacia el almacenamiento remoto. */
   publishSnapshot(
     kind: SnapshotKind,
     sourceFile: string,
@@ -174,15 +180,19 @@ export interface PublicationRuntime {
     markCommitted?: () => void,
     expectedEtag?: string,
   ): Promise<SnapshotReceipt>;
+  /** Publica una mutación incremental idempotente con control de concurrencia por `ETag`. */
   mutate(
     request: MutationRequest<unknown>,
     signal: AbortSignal,
     markCommitted?: () => void,
   ): Promise<MutationReceipt>;
+  /** Lista las mutaciones remotas registradas para reconciliar el estado local. */
   listMutations(signal: AbortSignal): Promise<readonly RemoteMutationRecord[]>;
+  /** Consulta si la cuenta actual posee una credencial de firma lista en la bóveda local. */
   credentialStatus(): Promise<
     PublisherCredentialStatus & { readonly publisherEmail: string | null }
   >;
+  /** Importa y protege en bóveda local una credencial portable cifrada del publicador. */
   importCredential(
     bytes: Buffer,
     password: string,
@@ -207,6 +217,16 @@ function resolveSharePointConfiguration() {
   };
 }
 
+/**
+ * Descarga y verifica criptográficamente los snapshots iniciales `users` y `data` para instalarlos
+ * en un perfil vacío mediante una única operación atómica `install-bootstrap`.
+ *
+ * @param authorizedFetch - Cliente HTTP autenticado contra el origen remoto configurado.
+ * @param trust - Registro de claves públicas usado para validar la firma Ed25519 de cada manifiesto.
+ * @param persistence - Cliente IPC del `utilityProcess` de persistencia.
+ * @param persistenceRoot - Directorio raíz de generaciones locales.
+ * @param signal - Señal de cancelación para las descargas iniciales.
+ */
 export async function bootstrapInitialSnapshots(
   authorizedFetch: {
     request(
@@ -282,11 +302,21 @@ export async function bootstrapInitialSnapshots(
       },
     });
   } finally {
+    // Limpia descargas comprimidas temporales incluso si falla la verificación o instalación atómica.
     if (usersFile) await fs.promises.rm(usersFile, { force: true }).catch(() => undefined);
     if (dataFile) await fs.promises.rm(dataFile, { force: true }).catch(() => undefined);
   }
 }
 
+/**
+ * Crea el runtime de publicación y sincronización remota con soporte de diario durable e instalación generacional.
+ *
+ * @param identity - Runtime de identidad para obtener la sesión activa y el cliente HTTP autorizado.
+ * @param persistence - Cliente IPC hacia el `utilityProcess` de persistencia.
+ * @param persistenceRoot - Directorio raíz donde residen las generaciones activas de SQLite.
+ * @param security - Registro de confianza y bóveda de firma del publicador.
+ * @returns Implementación congelada de `PublicationRuntime`.
+ */
 export function createPublicationRuntime(
   identity: IdentityRuntime,
   persistence: PersistenceUtilityClient,
@@ -312,6 +342,7 @@ export function createPublicationRuntime(
   };
   const mutations = (): MutationTransport<unknown> => {
     if (!mutationTransport) {
+      // Selecciona entre lista o carpeta SharePoint por variable de entorno, o respaldo JSON local sin carpeta remota.
       const { folderServerRelativeUrl: folder } = configuration();
       const useFolder = process.env.LOBBY_SHAREPOINT_MUTATION_STORAGE?.trim() === "folder";
       mutationTransport = folder
@@ -414,8 +445,9 @@ export function createPublicationRuntime(
           {
             signal,
             ...(markCommitted ? { markCommitted } : {}),
-            install: async (manifest) => {
-              const head = await snapshots().readHead(kind, new AbortController().signal);
+    // Usa un AbortController independiente para leer el ETag publicado incluso si la señal externa está por expirar.
+    install: async (manifest) => {
+      const head = await snapshots().readHead(kind, new AbortController().signal);
               await install(
                 manifest,
                 path.join(

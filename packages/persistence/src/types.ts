@@ -1,19 +1,24 @@
+/** Lista cerrada de las cuatro bases SQLite que componen cada generación versionada. */
 export const DATABASE_NAMES = ["data", "users", "app", "local"] as const;
 
+/** Nombre lógico de una de las bases SQLite gestionadas por persistencia. */
 export type DatabaseName = (typeof DATABASE_NAMES)[number];
 
+/** Límites operativos de tamaño y tiempo de ejecución aplicados a SQLite y snapshots. */
 export interface PersistenceLimits {
   readonly maxDatabaseBytes: number;
   readonly maxTotalBytes: number;
   readonly maxDurationMs: number;
 }
 
+/** Cuotas por defecto para tamaño individual/total de bases y timeout por operación (120 s). */
 export const DEFAULT_PERSISTENCE_LIMITS: PersistenceLimits = Object.freeze({
   maxDatabaseBytes: 512 * 1024 * 1024,
   maxTotalBytes: 1024 * 1024 * 1024,
   maxDurationMs: 120_000,
 });
 
+/** Diagnóstico verificado de integridad física, claves foráneas y digest lógico de una base SQLite. */
 export interface DatabaseHealth {
   readonly database: DatabaseName;
   readonly userVersion: number;
@@ -648,6 +653,7 @@ export interface HelpdeskEntityMutationReceiptRecord {
   readonly etag: string;
 }
 
+/** Lista blanca estricta de tablas consultables por el inspector administrativo en cada base. */
 export const INSPECTOR_TABLE_ALLOWLIST = {
   data: [
     "solicitudes_sh",
@@ -839,12 +845,14 @@ export interface ActiveDatabaseReceipt extends DatabaseHealth {
   readonly sha256: string;
 }
 
+/** Descriptor raíz `active.json` que identifica la generación vigente y los recibos de sus cuatro bases. */
 export interface ActiveGeneration {
   readonly generationId: string;
   readonly activatedAt: string;
   readonly databases: Readonly<Record<DatabaseName, ActiveDatabaseReceipt>>;
 }
 
+/** Puntos de fallo inyectables en pruebas de recuperación ante caídas del instalador de generaciones. */
 export type InstallationCrashPoint =
   | "after-journal"
   | "after-data"
@@ -993,6 +1001,7 @@ export interface DataImportResultRecord {
   readonly stats: DataImportStatsRecord;
 }
 
+/** Error controlado de la capa de persistencia con código máquina y mensaje sanitizado. */
 export class PersistenceError extends Error {
   public constructor(
     public readonly code: string,

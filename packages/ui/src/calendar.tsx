@@ -3,6 +3,15 @@ import { DayPicker, type DayPickerProps } from "react-day-picker";
 import { es } from "react-day-picker/locale";
 import { cn } from "./utils.js";
 
+/**
+ * Calendario selector de fechas estilizado sobre `react-day-picker` con localización española por defecto.
+ *
+ * @param props - Propiedades completas de `DayPicker` (modo simple/rango, selección y clases).
+ * @example
+ * ```tsx
+ * <Calendar mode="single" selected={date} onSelect={setDate} />
+ * ```
+ */
 export function Calendar({ className, components, locale = es, ...props }: DayPickerProps) {
   return (
     <DayPicker

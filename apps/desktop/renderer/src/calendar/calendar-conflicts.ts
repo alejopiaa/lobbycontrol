@@ -1,5 +1,6 @@
 import type { CalendarEvent } from "@lobbycontrol/contracts";
 
+/** Evento de calendario enriquecido con descripción de solapamiento horario cuando aplica. */
 export type CalendarEventView = CalendarEvent & Readonly<{ conflict: string | null }>;
 
 function timeOf(value: string): string {
@@ -15,6 +16,12 @@ function normalized(value: string | null): string {
     .replace(/\s+/g, " ");
 }
 
+/**
+ * Detecta solapamientos horarios menores a 30 minutos entre audiencias del mismo día y sujeto pasivo.
+ *
+ * @param items - Eventos de calendario cargados para el rango visible.
+ * @returns Arreglo congelado por elemento manteniendo el orden original y anotando `conflict`.
+ */
 export function markCalendarConflicts(
   items: readonly CalendarEvent[],
 ): readonly CalendarEventView[] {
@@ -40,6 +47,7 @@ export function markCalendarConflicts(
           .map(Number);
         const [nextHour = 0, nextMinute = 0] = timeOf(next.scheduledAt).split(":").map(Number);
         const difference = nextHour * 60 + nextMinute - (currentHour * 60 + currentMinute);
+        // Al estar ordenado cronológicamente, el resto de eventos del grupo supera los 30 minutos.
         if (difference >= 30) break;
         conflicts.set(
           current.id,

@@ -43,6 +43,7 @@ class PersistenceIdentityAuthorizer implements IdentityAuthorizer {
         email: account.email,
       });
     } catch (error) {
+      // Si no hay generación activa aún, intenta descargar las bases iniciales y reintenta la autorización.
       const missingGeneration =
         error instanceof Error && error.message.startsWith("NO_ACTIVE_GENERATION");
       if (missingGeneration && this.bootstrapDirectory) {
@@ -176,7 +177,16 @@ class VaultPublicationAuthorizer implements PublicationAuthorizer {
   }
 }
 
+/** Contrato mínimo de transporte HTTP hacia SharePoint expuesto por el runtime de identidad. */
 export interface SharePointHttpClient {
+  /**
+   * Envía una solicitud HTTPS autenticada al origen SharePoint configurado.
+   *
+   * @param url - URL destino dentro del origen autorizado.
+   * @param init - Opciones de solicitud con soporte opcional de `duplex` para streams.
+   * @param signal - Señal opcional de cancelación.
+   * @returns Respuesta HTTP de la solicitud.
+   */
   request(
     url: string | URL,
     init?: RequestInit & { readonly duplex?: "half" },
@@ -184,21 +194,36 @@ export interface SharePointHttpClient {
   ): Promise<Response>;
 }
 
+/** Superficie de identidad y cliente remoto inicializada para el proceso principal. */
 export interface IdentityRuntime {
+  /** Servicio canónico de autenticación, autorización y representaciones. */
   readonly session: CanonicalSessionService;
+  /** Consulta si el directorio local de usuarios tiene una generación activa y cuántos registros contiene. */
   readonly directoryStatus: () => Promise<{
     readonly initialized: boolean;
     readonly state: "ready" | "missing" | "error";
     readonly userCount?: number;
   }>;
+  /** Fábrica que entrega un cliente HTTP autenticado hacia SharePoint. */
   readonly sharePoint: () => SharePointHttpClient;
 }
 
+/** Opciones de extensión al inicializar el runtime de identidad. */
 export interface IdentityRuntimeOptions {
+  /** Autorizador adicional requerido para habilitar operaciones de publicación. */
   readonly publicationAuthorizer?: PublicationAuthorizer;
+  /** Hook ejecutado automáticamente cuando no existe una generación local de bases al autenticar. */
   readonly bootstrapDirectory?: (fetchClient: SharePointHttpClient) => Promise<void>;
 }
 
+/**
+ * Inicializa el runtime de identidad en modo MSAL (si existen credenciales Entra) o SSO aislado de Electron.
+ *
+ * @param persistence - Cliente IPC hacia el proceso aislado de persistencia.
+ * @param persistenceRoot - Directorio raíz de perfiles y generaciones activas.
+ * @param options - Opciones de autorización de publicación y bootstrap inicial.
+ * @returns Runtime congelado con sesión, estado de directorio y fábrica de cliente SharePoint.
+ */
 export function createIdentityRuntime(
   persistence: PersistenceUtilityClient,
   persistenceRoot: string,
@@ -272,6 +297,7 @@ export function createIdentityRuntime(
       path.join(app.getPath("userData"), "identity", "sso-session.bin"),
       safeStorage,
     );
+    // Restringe el cliente de bootstrap a lecturas HTTPS para evitar escrituras previas a la autorización.
     const bootstrapForSso = options?.bootstrapDirectory
       ? async () => {
           const bootstrapClient: SharePointHttpClient = {

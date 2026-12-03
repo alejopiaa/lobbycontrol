@@ -1,15 +1,30 @@
 import { useCallback, useMemo } from "react";
 
+/** Estado y controles de navegación secuencial dentro de un modal o panel inspector. */
 export interface InspectorNavigation {
+  /** Índice basado en cero del registro seleccionado, o `-1` si no está en la lista visible. */
   readonly activeIndex: number;
   readonly hasPrevious: boolean;
   readonly hasNext: boolean;
+  /** Etiqueta legible de posición (ej. `"2 de 10"`) o `undefined` sin coincidencia. */
   readonly positionLabel: string | undefined;
   readonly onPrevious: () => void;
   readonly onNext: () => void;
 }
 
-/** Calcula navegación anterior/siguiente del inspector sobre la lista visible actual. */
+/**
+ * Calcula navegación anterior/siguiente del inspector sobre la lista visible actual.
+ *
+ * @param items - Elementos actualmente visibles en la tabla o lista.
+ * @param selected - Registro abierto en el inspector o `null`.
+ * @param onSelect - Callback que actualiza el registro seleccionado al navegar.
+ * @param getKey - Selector de clave única estable para emparejar cada elemento.
+ * @returns Estado de posición y callbacks `onPrevious`/`onNext`.
+ * @example
+ * ```tsx
+ * const nav = useInspectorNavigation(rows, selected, setSelected, (r) => r.id);
+ * ```
+ */
 export function useInspectorNavigation<T>(
   items: ReadonlyArray<T>,
   selected: T | null,

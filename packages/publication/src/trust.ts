@@ -9,8 +9,10 @@ import {
   type SnapshotVerifier,
 } from "./types.js";
 
+/** Estado de vigencia de una llave pública dentro del registro de confianza. */
 export type TrustedPublisherStatus = "active" | "revoked";
 
+/** Entrada declarativa de confianza con clave pública PEM Ed25519, alcances y estado. */
 export interface TrustedPublisherRecord {
   readonly keyId: string;
   readonly publicKeyPem: string;
@@ -18,6 +20,7 @@ export interface TrustedPublisherRecord {
   readonly status: TrustedPublisherStatus;
 }
 
+/** Proyección pública de una clave de confianza compilada sin exponer objetos internos. */
 export interface TrustedPublisherDescriptor {
   readonly keyId: string;
   readonly fingerprint: string;
@@ -36,17 +39,19 @@ interface CompiledPublisherEntry {
 const KEY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Normaliza correos de publicadores recortando espacios y convirtiendo a minúsculas. */
 export function normalizePublisherEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/** Valida formato y longitud máxima (254 caracteres) de un correo de publicador. */
 export function isValidPublisherEmail(email: string): boolean {
   const normalized = normalizePublisherEmail(email);
   return normalized.length > 0 && normalized.length <= 254 && EMAIL_PATTERN.test(normalized);
 }
 
 /**
- * Registry of trusted Ed25519 snapshot-signing keys, supporting key rotation, scopes, and revocation.
+ * Registro de llaves Ed25519 confiables para verificar snapshots con soporte de rotación, alcances y revocación.
  */
 export class TrustedPublisherRegistry implements PublisherTrustPort, SnapshotVerifier {
   private readonly entries = new Map<string, CompiledPublisherEntry>();
@@ -111,6 +116,7 @@ export class TrustedPublisherRegistry implements PublisherTrustPort, SnapshotVer
     return Object.freeze([...this.entries.values()].map((entry) => this.descriptorOf(entry)));
   }
 
+  /** Valida que el correo sea válido y que `keyId` esté activo, coincida en huella y cubra el `scope`. */
   public async authorize(
     publisherEmail: string,
     keyId: string,
@@ -125,6 +131,7 @@ export class TrustedPublisherRegistry implements PublisherTrustPort, SnapshotVer
     return true;
   }
 
+  /** Verifica la firma Ed25519 de un manifiesto contra una clave activa autorizada para su `kind`. */
   public async verify(manifest: SnapshotManifest): Promise<boolean> {
     const entry = this.entries.get(manifest.signingKeyId);
     if (!entry || entry.status !== "active") return false;

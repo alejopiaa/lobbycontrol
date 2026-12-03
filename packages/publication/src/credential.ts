@@ -1,6 +1,7 @@
 import crypto, { type KeyObject } from "node:crypto";
 import { PublicationError } from "./types.js";
 
+/** Tamaño máximo permitido para un archivo de credencial portable cifrada (16 KB). */
 export const MAX_PUBLISHER_CREDENTIAL_BYTES = 16 * 1024;
 const KDF = Object.freeze({ N: 32_768, r: 8, p: 1 });
 const headerFields = [
@@ -36,6 +37,7 @@ function invalid(): PublicationError {
 function base64(value: unknown, bytes: number): Buffer {
   if (typeof value !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw invalid();
   const decoded = Buffer.from(value, "base64");
+  // Exige codificación Base64 canónica y longitud exacta para evitar representaciones no normalizadas.
   if (decoded.length !== bytes || decoded.toString("base64") !== value) throw invalid();
   return decoded;
 }
@@ -49,6 +51,12 @@ function keyId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(value);
 }
 
+/**
+ * Calcula la huella digital SHA-256 en formato hex sobre la exportación DER SPKI de una llave Ed25519.
+ *
+ * @param input - Llave pública o privada Ed25519 de Node `crypto`.
+ * @returns Digest hexadecimal de 64 caracteres de la llave pública SPKI.
+ */
 export function publicKeyFingerprint(input: KeyObject): string {
   const publicKey = input.type === "public" ? input : crypto.createPublicKey(input);
   if (publicKey.asymmetricKeyType !== "ed25519") throw invalid();
@@ -58,6 +66,12 @@ export function publicKeyFingerprint(input: KeyObject): string {
     .digest("hex");
 }
 
+/**
+ * Valida estrictamente la estructura, algoritmos (`scrypt` + `aes-256-gcm`) y longitudes de una credencial portable JSON.
+ *
+ * @param input - Contenido JSON crudo de la credencial exportada.
+ * @returns Objeto validado listo para derivar clave y descifrar.
+ */
 export function parsePortableCredential(input: Buffer | string): PortableCredential {
   try {
     if (Buffer.byteLength(input) > MAX_PUBLISHER_CREDENTIAL_BYTES) throw invalid();
@@ -89,6 +103,7 @@ export function parsePortableCredential(input: Buffer | string): PortableCredent
   }
 }
 
+// Vincula cabecera, parámetros KDF, salt y nonce como AAD autenticado en GCM para impedir alteración silenciosa.
 function aad(value: PortableCredential): Buffer {
   return Buffer.from(
     `LobbyControl/publisher-credential/v1\n${headerFields
@@ -113,6 +128,13 @@ async function derive(password: string, salt: Buffer): Promise<Buffer> {
   }
 }
 
+/**
+ * Descifra una credencial portable verificando AAD, tag AES-GCM y correspondencia exacta con `public_key_sha256`.
+ *
+ * @param input - Archivo JSON de la credencial portable.
+ * @param password - Contraseña de desbloqueo ingresada por el usuario.
+ * @returns Identificador de llave, huella SPKI y llave privada Ed25519 lista para firmar.
+ */
 export async function decryptPortableCredential(
   input: Buffer | string,
   password: string,
@@ -149,12 +171,21 @@ export async function decryptPortableCredential(
   } catch {
     throw invalid();
   } finally {
+    // Limpia en memoria los buffers intermedios con clave derivada y material PKCS#8 tras usar o fallar.
     derived?.fill(0);
     partial?.fill(0);
     plaintext?.fill(0);
   }
 }
 
+/**
+ * Empaqueta y cifra una llave privada Ed25519 en formato portable usando `scrypt` y `aes-256-gcm`.
+ *
+ * @param privateKey - Llave privada Ed25519 en memoria.
+ * @param password - Contraseña de protección (mínimo 12 caracteres).
+ * @param credentialKeyId - Identificador lógico asignado a la llave en el registro de confianza.
+ * @returns Cadena JSON serializada y auto-verificada de la credencial portable.
+ */
 export async function createPortableCredential(
   privateKey: KeyObject,
   password: string,

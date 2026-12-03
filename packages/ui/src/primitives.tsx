@@ -32,16 +32,27 @@ const buttonVariants = cva(
   },
 );
 
+/** Propiedades de configuración para {@link Button}, con soporte de delegación vía `asChild`. */
 export interface ButtonProps
   extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
+  /** Delega el renderizado y clases al elemento hijo inmediato usando Radix `Slot`. */
   readonly asChild?: boolean;
 }
 
+/**
+ * Botón reutilizable con variantes visuales y tamaños estandarizados.
+ *
+ * @example
+ * ```tsx
+ * <Button size="sm" variant="secondary">Guardar</Button>
+ * ```
+ */
 export function Button({ asChild = false, className, size, variant, ...props }: ButtonProps) {
   const Component = asChild ? Slot : "button";
   return <Component className={cn(buttonVariants({ size, variant }), className)} {...props} />;
 }
 
+/** Campo de entrada de texto estilizado con soporte de foco y estado inválido accesible. */
 export function Input({
   className,
   type = "text",
@@ -59,6 +70,7 @@ export function Input({
   );
 }
 
+/** Selector nativo HTML estilizado acorde al sistema de diseño. */
 export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
@@ -71,14 +83,30 @@ export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectE
   );
 }
 
+/** Propiedades del contenedor de campo de formulario {@link Field}. */
 export interface FieldProps extends HTMLAttributes<HTMLDivElement> {
+  /** Texto de la etiqueta asociada al control mediante `htmlFor`. */
   readonly label: string;
+  /** Identificador del control enlazado y prefijo para nodos de error o ayuda. */
   readonly htmlFor: string;
+  /** Texto de ayuda mostrado cuando no hay error activo. */
   readonly description?: string | undefined;
+  /** Mensaje de validación mostrado con `role="alert"` en reemplazo de la descripción. */
   readonly error?: string | undefined;
+  /** Control de formulario envuelto. */
   readonly children: ReactNode;
 }
 
+/**
+ * Agrupador accesible de etiqueta, control de entrada, ayuda y mensaje de error.
+ *
+ * @example
+ * ```tsx
+ * <Field htmlFor="correo" label="Correo electrónico">
+ *   <Input id="correo" type="email" />
+ * </Field>
+ * ```
+ */
 export function Field({
   children,
   className,
@@ -112,6 +140,7 @@ export function Field({
   );
 }
 
+/** Contenedor tarjeta con borde, fondo de superficie y elevación sutil. */
 export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
@@ -121,18 +150,22 @@ export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   );
 }
 
+/** Cabecera con espaciado uniforme dentro de {@link Card}. */
 export function CardHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("grid gap-1.5 p-6", className)} {...props} />;
 }
 
+/** Título semántico de {@link CardHeader}. */
 export function CardTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
   return <h3 className={cn("text-lg font-semibold tracking-tight", className)} {...props} />;
 }
 
+/** Texto descriptivo secundario dentro de {@link CardHeader}. */
 export function CardDescription({ className, ...props }: HTMLAttributes<HTMLParagraphElement>) {
   return <p className={cn("text-sm text-muted-foreground", className)} {...props} />;
 }
 
+/** Área principal de contenido de {@link Card}. */
 export function CardContent({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("p-6 pt-0", className)} {...props} />;
 }
@@ -153,6 +186,14 @@ const badgeVariants = cva(
   },
 );
 
+/**
+ * Etiqueta tipo píldora para estados breves o categorías con tono semántico.
+ *
+ * @example
+ * ```tsx
+ * <Badge variant="success">Vigente</Badge>
+ * ```
+ */
 export function Badge({
   className,
   variant,
@@ -161,6 +202,7 @@ export function Badge({
   return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
+/** Caja informativa con rol `status` para avisos en línea. */
 export function Alert({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
@@ -171,6 +213,7 @@ export function Alert({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   );
 }
 
+/** Contenedor desplazable con tabla HTML estilizada base. */
 export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
   return (
     <div className="w-full overflow-auto rounded-lg border border-border">
@@ -179,18 +222,22 @@ export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>)
   );
 }
 
+/** Cabecera `<thead>` para {@link Table}. */
 export function TableHeader({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
   return <thead className={cn("bg-muted/60 text-left", className)} {...props} />;
 }
 
+/** Cuerpo `<tbody>` con divisores de fila para {@link Table}. */
 export function TableBody({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
   return <tbody className={cn("divide-y divide-border", className)} {...props} />;
 }
 
+/** Fila `<tr>` con transición de resaltado al pasar el puntero. */
 export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowElement>) {
   return <tr className={cn("transition-colors hover:bg-muted/50", className)} {...props} />;
 }
 
+/** Celda de encabezado `<th scope="col">` para {@link TableHeader}. */
 export function TableHead({ className, ...props }: HTMLAttributes<HTMLTableCellElement>) {
   return (
     <th
@@ -201,16 +248,29 @@ export function TableHead({ className, ...props }: HTMLAttributes<HTMLTableCellE
   );
 }
 
+/** Celda estándar `<td>` alineada verticalmente al centro. */
 export function TableCell({ className, ...props }: HTMLAttributes<HTMLTableCellElement>) {
   return <td className={cn("px-4 py-3 align-middle", className)} {...props} />;
 }
 
+/** Propiedades de control para la barra de navegación {@link Pagination}. */
 export interface PaginationProps {
+  /** Página activa actual (base 1). */
   readonly page: number;
+  /** Cantidad total de páginas disponibles. */
   readonly pageCount: number;
+  /** Callback ejecutado con la nueva página solicitada. */
   readonly onPageChange: (page: number) => void;
 }
 
+/**
+ * Controles accesibles de paginación anterior/siguiente con anuncio vivo de página actual.
+ *
+ * @example
+ * ```tsx
+ * <Pagination onPageChange={setPage} page={page} pageCount={5} />
+ * ```
+ */
 export function Pagination({ onPageChange, page, pageCount }: PaginationProps) {
   return (
     <nav aria-label="Paginación" className="flex items-center justify-between gap-4">
@@ -261,6 +321,7 @@ function StateFrame({
   );
 }
 
+/** Estado visual centrado con indicador giratorio para cargas asíncronas. */
 export function LoadingState({
   description,
   title = "Cargando",
@@ -276,6 +337,7 @@ export function LoadingState({
   );
 }
 
+/** Estado visual estándar para colecciones o búsquedas sin resultados. */
 export function EmptyState(props: StateProps) {
   return (
     <StateFrame {...props}>
@@ -284,6 +346,7 @@ export function EmptyState(props: StateProps) {
   );
 }
 
+/** Estado visual estándar para fallos recuperables con acción opcional. */
 export function ErrorState(props: StateProps) {
   return (
     <StateFrame {...props}>

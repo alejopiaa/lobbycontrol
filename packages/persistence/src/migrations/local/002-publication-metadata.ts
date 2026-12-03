@@ -1,5 +1,6 @@
 import type { ImmutableMigration } from "../types.js";
 
+/** Migración v2 de `local` para persistir estado vigente e historial de sincronización/publicación (`_publication_state`, `_publication_history`). */
 export const local002PublicationMetadata: ImmutableMigration = Object.freeze({
   version: 2,
   name: "002-publication-metadata",

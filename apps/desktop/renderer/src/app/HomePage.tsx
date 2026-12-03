@@ -203,6 +203,10 @@ function resolveTodayHearingPhase(
   return { phase: "done", label: "Finalizada", tone: "neutral", pulse: false };
 }
 
+/**
+ * Vista principal del escritorio con pestaña operativa en vivo (colas pendientes e itinerario del día)
+ * y pestaña analítica filtrable por vigencia, cargo y rango de fechas.
+ */
 export function HomePage() {
   const navigate = useNavigate();
   const { session } = useSession();
@@ -216,6 +220,7 @@ export function HomePage() {
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
+  // Refresca el reloj local cada 30s para actualizar estado en vivo de las audiencias de hoy sin esperar IPC.
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
@@ -237,6 +242,7 @@ export function HomePage() {
     autoLoadCatalog: false,
   });
 
+  // Neutraliza los filtros de analítica en la pestaña operativa para mantener fijas las métricas del día.
   const effValidity =
     activeTab === "operacion"
       ? ("all" as const)
@@ -709,6 +715,7 @@ export function HomePage() {
                             key={tabOption.id}
                             value={tabOption.id}
                           >
+                            {/* El contenido inactivo se omite mientras forceMount mantiene registrado el panel en Radix Tabs. */}
                             {!isActiveTab ? null : tabItems.length === 0 ? (
                               <EmptyState
                                 description={tabOption.emptyDescription}

@@ -1,3 +1,4 @@
+// Día exacto del solsticio de junio registrado por año en la tabla de referencia (20 o 21).
 const SOLSTICIO_INDIGENA_MAP: Readonly<Record<number, number>> = {
   2021: 21,
   2022: 21,
@@ -11,11 +12,20 @@ const SOLSTICIO_INDIGENA_MAP: Readonly<Record<number, number>> = {
   2030: 21,
 };
 
+/** Par mes/día en calendario gregoriano UTC para identificar un feriado anual. */
 export interface ChileHolidayMonthDay {
+  /** Índice de mes base cero (`0` = enero, `11` = diciembre). */
   readonly m: number;
+  /** Día del mes (`1..31`). */
   readonly d: number;
 }
 
+/**
+ * Calcula todos los días inhábiles del calendario de feriados en Chile para un año dado.
+ *
+ * @param y - Año completo de 4 dígitos.
+ * @returns Colección de pares mes/día en formato UTC incluyendo feriados fijos, móviles y traslados.
+ */
 export function getChileHolidaysForYear(y: number): readonly ChileHolidayMonthDay[] {
   const holidays: ChileHolidayMonthDay[] = [
     { m: 0, d: 1 },
@@ -41,6 +51,7 @@ export function getChileHolidaysForYear(y: number): readonly ChileHolidayMonthDa
   if (y >= 2021) {
     holidays.push({ m: 5, d: SOLSTICIO_INDIGENA_MAP[y] ?? 21 });
   }
+  // Algoritmo gregoriano anónimo para calcular Domingo de Resurrección y derivar Viernes/Sábado Santo.
   const a = y % 19;
   const b = Math.floor(y / 100);
   const c = y % 100;
@@ -83,6 +94,12 @@ export function getChileHolidaysForYear(y: number): readonly ChileHolidayMonthDa
   return holidays;
 }
 
+/**
+ * Verifica si una fecha UTC coincide con algún feriado del año correspondiente.
+ *
+ * @param date - Instancia `Date` evaluada en UTC.
+ * @returns `true` cuando corresponde a un feriado válido; `false` en caso contrario o fecha inválida.
+ */
 export function isChileanHoliday(date: Date): boolean {
   if (Number.isNaN(date.getTime())) return false;
   const y = date.getUTCFullYear();
@@ -91,6 +108,12 @@ export function isChileanHoliday(date: Date): boolean {
   return getChileHolidaysForYear(y).some((h) => h.m === m && h.d === d);
 }
 
+/**
+ * Parsea el prefijo `YYYY-MM-DD` de una cadena como fecha UTC pura a medianoche.
+ *
+ * @param value - Cadena ISO de fecha o fecha-hora opcional.
+ * @returns Objeto `Date` UTC válido o `null` si el formato o día calendario no existen (ej. 30 de febrero).
+ */
 export function parseIsoDateAsUtc(value: string | null | undefined): Date | null {
   if (!value) return null;
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
@@ -110,6 +133,13 @@ export function parseIsoDateAsUtc(value: string | null | undefined): Date | null
   return date;
 }
 
+/**
+ * Suma una cantidad de días hábiles (excluyendo fines de semana y feriados) a partir de una fecha ISO.
+ *
+ * @param dateString - Fecha inicial en formato ISO `YYYY-MM-DD`.
+ * @param businessDays - Cantidad de días hábiles a avanzar.
+ * @returns Fecha resultante en UTC o `null` si la fecha de entrada es inválida.
+ */
 export function addChileanBusinessDaysFromIso(dateString: string, businessDays = 3): Date | null {
   const start = parseIsoDateAsUtc(dateString);
   if (!start) return null;
@@ -125,6 +155,13 @@ export function addChileanBusinessDaysFromIso(dateString: string, businessDays =
   return date;
 }
 
+/**
+ * Calcula la diferencia firmada en días hábiles entre dos fechas UTC.
+ *
+ * @param date1 - Fecha de origen.
+ * @param date2 - Fecha de destino.
+ * @returns Cantidad positiva si `date2 > date1`, negativa si `date1 > date2` o `0` si son iguales.
+ */
 export function getChileanBusinessDaysDiff(date1: Date, date2: Date): number {
   const d1 = new Date(Date.UTC(date1.getUTCFullYear(), date1.getUTCMonth(), date1.getUTCDate()));
   const d2 = new Date(Date.UTC(date2.getUTCFullYear(), date2.getUTCMonth(), date2.getUTCDate()));
@@ -134,6 +171,7 @@ export function getChileanBusinessDaysDiff(date1: Date, date2: Date): number {
   let count = 0;
   let iterations = 0;
   const cur = new Date(start.getTime());
+  // Tope de seguridad (~15 años) para acotar el bucle ante fechas extremas ingresadas por datos sucios.
   while (cur < end && iterations < 5500) {
     cur.setUTCDate(cur.getUTCDate() + 1);
     const dayOfWeek = cur.getUTCDay();
@@ -145,6 +183,13 @@ export function getChileanBusinessDaysDiff(date1: Date, date2: Date): number {
   return d1 < d2 ? count : -count;
 }
 
+/**
+ * Calcula la diferencia en días hábiles a partir de dos cadenas de fecha ISO.
+ *
+ * @param fromDate - Fecha inicial en formato ISO.
+ * @param toDate - Fecha final en formato ISO.
+ * @returns Diferencia firmada de días hábiles o `null` si alguna fecha es inválida.
+ */
 export function diffIsoChileanBusinessDays(
   fromDate: string | null | undefined,
   toDate: string | null | undefined,
@@ -155,6 +200,13 @@ export function diffIsoChileanBusinessDays(
   return getChileanBusinessDaysDiff(start, end);
 }
 
+/**
+ * Obtiene el último día hábil calendario dentro de un mes y año específicos.
+ *
+ * @param year - Año completo.
+ * @param month - Mes base cero (`0`..`11`).
+ * @returns Fecha UTC del último día hábil del mes.
+ */
 export function getLastChileanBusinessDayOfMonth(year: number, month: number): Date {
   const date = new Date(Date.UTC(year, month + 1, 0));
   while (date.getUTCMonth() === month) {
@@ -167,10 +219,17 @@ export function getLastChileanBusinessDayOfMonth(year: number, month: number): D
   return new Date(Date.UTC(year, month + 1, 0));
 }
 
+/**
+ * Retrocede desde una fecha ISO hasta encontrar el día hábil más cercano (incluyéndola si ya es hábil).
+ *
+ * @param isoDate - Fecha límite de referencia `YYYY-MM-DD`.
+ * @returns Fecha hábil en formato `YYYY-MM-DD`, o la entrada original si no pudo parsearse.
+ */
 export function getLatestChileanBusinessDayIso(isoDate: string): string {
   const parsed = parseIsoDateAsUtc(isoDate);
   if (!parsed) return isoDate;
   const cursor = new Date(parsed.getTime());
+  // Retrocede como máximo 14 días corridos, suficiente para sortear fines de semana largos consecutivos.
   for (let step = 0; step < 14; step += 1) {
     const dow = cursor.getUTCDay();
     if (dow !== 0 && dow !== 6 && !isChileanHoliday(cursor)) {

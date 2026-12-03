@@ -1,3 +1,4 @@
+/** API pública del paquete de identidad Entra ID, caché cifrada y sesión local. */
 export { parseIdentityConfiguration } from "./configuration.js";
 export { EncryptedMsalCachePlugin } from "./encrypted-cache.js";
 export {

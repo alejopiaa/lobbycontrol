@@ -11,6 +11,7 @@ import {
   type SnapshotTransport,
 } from "./types.js";
 
+/** Parámetros requeridos para empaquetar, firmar y publicar un snapshot SQLite remoto. */
 export interface SnapshotPublicationInput {
   readonly operationId: string;
   readonly kind: SnapshotKind;
@@ -21,6 +22,7 @@ export interface SnapshotPublicationInput {
   readonly expectedEtag?: string;
 }
 
+/** Callbacks de instalación local y control de cancelación durante la publicación de snapshots. */
 export interface SnapshotExecutionOptions {
   readonly signal: AbortSignal;
   readonly markCommitted?: () => void;
@@ -38,6 +40,7 @@ function receipt(manifest: SnapshotManifest, etag: string): SnapshotReceipt {
   });
 }
 
+/** Cantidad máxima de generaciones binarias históricas conservadas por defecto en el almacenamiento remoto. */
 export const DEFAULT_SNAPSHOT_RETENTION = 10;
 
 function parseSnapshotGeneration(kind: SnapshotKind, fileName: string): number | null {
@@ -47,6 +50,7 @@ function parseSnapshotGeneration(kind: SnapshotKind, fileName: string): number |
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
+/** Orquesta compresión gzip, firma Ed25519, subida, CAS de manifiesto, recuperación y poda de snapshots. */
 export class SnapshotPublicationService {
   private readonly retentionCount: number;
 
@@ -65,6 +69,13 @@ export class SnapshotPublicationService {
     this.retentionCount = retentionCount;
   }
 
+  /**
+   * Comprime, firma y publica un snapshot verificando ETag esperado, rollback de binarios huérfanos y retención.
+   *
+   * @param input - Origen SQLite, directorio staging, tipo de snapshot y metadatos del publicador.
+   * @param options - Señal de cancelación e instalador local tras confirmar el manifiesto remoto.
+   * @returns Recibo confirmado con generación, SHA-256 y nuevo ETag remoto.
+   */
   public async publish(
     input: SnapshotPublicationInput,
     options: SnapshotExecutionOptions,
@@ -104,6 +115,7 @@ export class SnapshotPublicationService {
       signingKeyId: input.signingKeyId,
       signatureAlgorithm: "ed25519",
     });
+    // Verifica la firma antes de subir archivos a SharePoint para detectar fallos de clave sin tráfico remoto.
     if (!(await this.signer.verify(manifest))) {
       await fs.promises.rm(compressedFile, { force: true });
       throw new PublicationError("SIGNATURE_INVALID", "La firma del snapshot no es válida.");
@@ -201,6 +213,7 @@ export class SnapshotPublicationService {
           );
         }
       }
+      // Limpia el binario remoto recién subido si la operación falló sin confirmar propiedad del manifiesto.
       await this.transport
         .deleteBinary(
           input.kind,
@@ -222,6 +235,7 @@ export class SnapshotPublicationService {
     }
   }
 
+  /** Reconcilia publicaciones interrumpidas del journal instalando confirmadas o borrando binarios huérfanos. */
   public async recover(
     install: (manifest: SnapshotManifest) => Promise<void>,
     signal: AbortSignal,
@@ -250,6 +264,7 @@ export class SnapshotPublicationService {
     return recovered;
   }
 
+  /** Elimina binarios remotos no referenciados ni por la cabecera actual ni por el journal local. */
   public async cleanupOrphans(kind: SnapshotKind, signal: AbortSignal): Promise<number> {
     const head = await this.transport.readHead(kind, signal);
     const protectedNames = new Set<string>();

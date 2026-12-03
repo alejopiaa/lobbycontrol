@@ -43,6 +43,7 @@ const READ_ONLY_OPERATIONS = new Set<string>([
   "inspect",
 ]);
 
+// Barrera de concurrencia: lecturas corren en paralelo tras la última escritura; cada escritura drena lecturas previas.
 let writeBarrier = Promise.resolve();
 const activeReads = new Set<Promise<void>>();
 
@@ -75,6 +76,7 @@ parentPort.on("message", (event) => {
   };
 
   if (READ_ONLY_OPERATIONS.has(request.operation)) {
+    // Encadena sobre writeBarrier para leer siempre un estado consistente sin bloquear otras lecturas concurrentes.
     const priorWrite = writeBarrier;
     const readTask = priorWrite.then(execute);
     activeReads.add(readTask);
@@ -82,6 +84,7 @@ parentPort.on("message", (event) => {
     return;
   }
 
+  // Captura las lecturas en vuelo antes de mutar writeBarrier para garantizar exclusividad de escritura en SQLite.
   const priorWrite = writeBarrier;
   const pendingReads = [...activeReads];
   writeBarrier = priorWrite.then(() => Promise.all(pendingReads)).then(execute);

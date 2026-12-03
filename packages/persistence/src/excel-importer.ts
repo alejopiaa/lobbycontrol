@@ -13,22 +13,27 @@ import {
   type SheetImportStatsRecord,
 } from "./types.js";
 
+/** Límite máximo de tamaño en bytes aceptado para archivos `.xlsx` de importación (64 MB). */
 export const MAX_EXCEL_IMPORT_BYTES = 64 * 1024 * 1024;
 const MAX_UNCOMPRESSED_ENTRY_BYTES = 64 * 1024 * 1024;
 
+/** Valor tipado extraído de una celda al analizar XML de hoja de cálculo. */
 export type ParsedExcelCellValue = string | number | boolean | null;
 
+/** Hoja individual extraída con encabezados limpios y filas indexadas por columna. */
 export interface ParsedExcelSheet {
   readonly name: string;
   readonly headers: readonly string[];
   readonly rows: readonly Readonly<Record<string, ParsedExcelCellValue>>[];
 }
 
+/** Libro `.xlsx` completo en memoria listo para validación estructural o importación. */
 export interface ParsedExcelWorkbook {
   readonly sheetNames: readonly string[];
   readonly sheets: Readonly<Record<string, ParsedExcelSheet>>;
 }
 
+/** Columnas exactas exigidas por hoja en el libro de importación. */
 export const REQUIRED_EXCEL_COLUMNS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   SH: Object.freeze([
     "id",
@@ -142,6 +147,7 @@ function columnLettersToIndex(cellRef: string): number {
   return index - 1;
 }
 
+// Extrae entradas XML/RELS del contenedor ZIP aplicando topes contra zip-bomb y validando firmas estructurales.
 function extractZipEntries(buffer: Buffer): Map<string, string> {
   if (buffer.length < 22 || buffer.readUInt32LE(0) !== 0x04034b50) {
     throw new PersistenceError(
@@ -371,6 +377,12 @@ function parseWorksheetXml(
   });
 }
 
+/**
+ * Lee y analiza un archivo `.xlsx` en disco convirtiendo sus hojas en un {@link ParsedExcelWorkbook} inmutable.
+ *
+ * @param filePath - Ruta absoluta al libro `.xlsx` seleccionado.
+ * @returns Libro analizado con hojas indexadas por nombre.
+ */
 export function readExcelWorkbookFile(filePath: string): ParsedExcelWorkbook {
   let stat: fs.Stats;
   try {
@@ -381,6 +393,7 @@ export function readExcelWorkbookFile(filePath: string): ParsedExcelWorkbook {
       "No fue posible acceder al archivo Excel seleccionado.",
     );
   }
+  // Rechaza symlinks mediante lstatSync para no salir del árbol de archivo autorizado por el selector nativo.
   if (!stat.isFile() || stat.isSymbolicLink()) {
     throw new PersistenceError(
       "IMPORT_INVALID",
@@ -429,6 +442,7 @@ export function readExcelWorkbookFile(filePath: string): ParsedExcelWorkbook {
     const attrs = parseXmlAttributes(sheetMatch[1] ?? "");
     const name = attrs["name"]?.trim();
     const relId = attrs["r:id"] ?? attrs["id"];
+    // Evita contaminación de prototipo al indexar `sheets[name]`.
     if (!name || ["__proto__", "constructor", "prototype"].includes(name)) {
       fallbackIndex += 1;
       continue;
@@ -450,6 +464,12 @@ export function readExcelWorkbookFile(filePath: string): ParsedExcelWorkbook {
   });
 }
 
+/**
+ * Verifica que el libro contenga todas las pestañas obligatorias y sus encabezados exactos.
+ *
+ * @param workbook - Libro previamente leído por {@link readExcelWorkbookFile}.
+ * @returns Lista legible de discrepancias detectadas; vacía cuando la estructura es válida.
+ */
 export function validateExcelWorkbook(workbook: ParsedExcelWorkbook): readonly string[] {
   const validationErrors: string[] = [];
   if (!workbook || !Array.isArray(workbook.sheetNames)) {
@@ -483,6 +503,7 @@ export function validateExcelWorkbook(workbook: ParsedExcelWorkbook): readonly s
 function parseExcelDate(serial: ParsedExcelCellValue): string {
   if (serial === undefined || serial === null || serial === "") return "";
   if (typeof serial === "number") {
+    // 25569 corresponde a los días transcurridos entre la época 1900 de Excel y el 1970-01-01 Unix.
     const utcDays = serial - 25569;
     const date = new Date(Math.round(utcDays * 86_400_000));
     const yyyy = date.getUTCFullYear();
@@ -1498,6 +1519,16 @@ function syncIncorporacionesSisphSheet(
   }
 }
 
+/**
+ * Valida e importa todas las hojas del libro `.xlsx` en las bases de staging `data` y registra auditoría en `app`.
+ *
+ * @param dataDbPath - Ruta a la base SQLite de datos de negocio.
+ * @param appDbPath - Ruta a la base SQLite de historial de aplicación.
+ * @param workbook - Libro analizado y listo para validación.
+ * @param userEmail - Correo del operador autenticado para el registro de historial.
+ * @param fileName - Nombre original del archivo importado para trazabilidad.
+ * @returns Conteos por hoja de inserciones, actualizaciones, omisiones y eliminaciones.
+ */
 export function importExcelIntoStagingDatabases(
   dataDbPath: string,
   appDbPath: string,
@@ -1572,6 +1603,9 @@ export function importExcelIntoStagingDatabases(
 /**
  * Preserva los registros locales de `solicitudes_incorporacion_sisph` cuando un snapshot
  * remoto descargado de SharePoint aún no incluye esa tabla o viene sin registros de SISPH.
+ *
+ * @param previousDataFile - Ruta a la base `data` previa antes del reemplazo de snapshot.
+ * @param nextDataFile - Ruta a la base `data` entrante descargada.
  */
 export function preserveSisphTableIfMissing(previousDataFile: string, nextDataFile: string): void {
   if (!fs.existsSync(previousDataFile) || !fs.existsSync(nextDataFile)) {

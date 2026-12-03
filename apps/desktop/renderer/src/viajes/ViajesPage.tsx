@@ -81,6 +81,12 @@ function formatClp(value: number): string {
   }).format(value);
 }
 
+/**
+ * Página de consulta, filtrado, inspección y exportación del registro de viajes.
+ *
+ * @param props - Propiedades de configuración.
+ * @param props.service - Servicio opcional inyectado para pruebas.
+ */
 export function ViajesPage({
   service: suppliedService,
 }: {
@@ -139,6 +145,7 @@ export function ViajesPage({
   ]);
 
   const load = useCallback(async () => {
+    // Marca la petición activa para descartar respuestas de consultas previas si cambian los filtros.
     const version = ++requestVersion.current;
     setLoading(true);
     setError(null);
@@ -156,6 +163,7 @@ export function ViajesPage({
   }, [query, service]);
 
   useEffect(() => {
+    // Difiere la carga tras el montaje e invalida requestVersion en la limpieza.
     let active = true;
     void Promise.resolve().then(() => {
       if (active) void load();
@@ -226,6 +234,7 @@ export function ViajesPage({
           <button
             className="block w-full text-left font-mono focus-visible:underline focus-visible:outline-none"
             onClick={(event) => {
+              // Evita propagar el clic hacia el onRowClick de la fila.
               event.stopPropagation();
               detailTrigger.current = event.currentTarget;
               setSelected(row);

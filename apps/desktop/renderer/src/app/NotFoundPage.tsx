@@ -1,6 +1,7 @@
 import { EmptyState, UniversalPageLayout } from "@lobbycontrol/ui";
 import { Link } from "react-router-dom";
 
+/** Vista de respaldo mostrada cuando el enrutador recibe una ruta inexistente. */
 export function NotFoundPage() {
   return (
     <UniversalPageLayout title="Ruta no encontrada">

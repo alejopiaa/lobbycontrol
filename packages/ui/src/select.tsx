@@ -4,10 +4,14 @@ import type { ComponentPropsWithoutRef, ElementRef } from "react";
 import { forwardRef } from "react";
 import { cn } from "./utils.js";
 
+/** Raíz del selector desplegable accesible basada en Radix Select. */
 export const RadixSelect = SelectPrimitive.Root;
+/** Agrupador lógico de opciones dentro de {@link RadixSelectContent}. */
 export const RadixSelectGroup = SelectPrimitive.Group;
+/** Marcador de texto seleccionado mostrado dentro de {@link RadixSelectTrigger}. */
 export const RadixSelectValue = SelectPrimitive.Value;
 
+/** Botón disparador del selector con icono indicador y estados de foco consistentes. */
 export const RadixSelectTrigger = forwardRef<
   ElementRef<typeof SelectPrimitive.Trigger>,
   ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
@@ -56,6 +60,7 @@ const RadixSelectScrollDownButton = forwardRef<
 ));
 RadixSelectScrollDownButton.displayName = SelectPrimitive.ScrollDownButton.displayName;
 
+/** Lista flotante renderizada en portal que iguala el ancho del disparador en modo `popper`. */
 export const RadixSelectContent = forwardRef<
   ElementRef<typeof SelectPrimitive.Content>,
   ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
@@ -87,6 +92,7 @@ export const RadixSelectContent = forwardRef<
 ));
 RadixSelectContent.displayName = SelectPrimitive.Content.displayName;
 
+/** Etiqueta de sección no seleccionable dentro de {@link RadixSelectGroup}. */
 export const RadixSelectLabel = forwardRef<
   ElementRef<typeof SelectPrimitive.Label>,
   ComponentPropsWithoutRef<typeof SelectPrimitive.Label>
@@ -99,6 +105,7 @@ export const RadixSelectLabel = forwardRef<
 ));
 RadixSelectLabel.displayName = SelectPrimitive.Label.displayName;
 
+/** Opción seleccionable dentro de {@link RadixSelectContent} con indicador visual activo. */
 export const RadixSelectItem = forwardRef<
   ElementRef<typeof SelectPrimitive.Item>,
   ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
@@ -121,6 +128,7 @@ export const RadixSelectItem = forwardRef<
 ));
 RadixSelectItem.displayName = SelectPrimitive.Item.displayName;
 
+/** Línea divisoria visual entre grupos u opciones de {@link RadixSelectContent}. */
 export const RadixSelectSeparator = forwardRef<
   ElementRef<typeof SelectPrimitive.Separator>,
   ComponentPropsWithoutRef<typeof SelectPrimitive.Separator>

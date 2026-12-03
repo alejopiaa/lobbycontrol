@@ -1,35 +1,68 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { cn } from "./utils.js";
 
+/** Punto de datos individual para gráficos de barras simples. */
 export interface ChartDatum {
+  /** Etiqueta categórica mostrada en el eje. */
   readonly label: string;
+  /** Valor numérico asociado a la categoría. */
   readonly value: number;
 }
 
+/** Propiedades de configuración para {@link AccessibleBarChart}. */
 export interface AccessibleBarChartProps {
+  /** Serie de datos a graficar. */
   readonly data: readonly ChartDatum[];
+  /** Título visible y encabezado del resumen accesible. */
   readonly title: string;
+  /** Descripción tabular incorporada como `<caption>` en la tabla oculta para lectores de pantalla. */
   readonly summary: string;
+  /** Clases CSS adicionales para el contenedor externo. */
   readonly className?: string | undefined;
+  /** Variable CSS usada como color de relleno de las barras. */
   readonly fillVar?: string | undefined;
+  /** Orientación del trazado de barras (`vertical` u `horizontal`). */
   readonly orientation?: "vertical" | "horizontal" | undefined;
 }
 
+/** Definición de una serie para gráficos de barras agrupadas. */
 export interface ChartSeriesDef {
+  /** Clave de propiedad numérica dentro de cada fila de datos. */
   readonly key: string;
+  /** Nombre legible de la serie mostrado en leyenda y cabecera tabular. */
   readonly label: string;
+  /** Variable CSS que define el color de la serie. */
   readonly fillVar: string;
 }
 
+/** Propiedades de configuración para {@link AccessibleGroupedBarChart}. */
 export interface AccessibleGroupedBarChartProps {
+  /** Filas con una clave de categoría y valores numéricos por cada serie. */
   readonly data: ReadonlyArray<Readonly<Record<string, string | number>>>;
+  /** Clave de propiedad que identifica la categoría principal de cada fila. */
   readonly categoryKey: string;
+  /** Lista de series a comparar en paralelo por categoría. */
   readonly series: ReadonlyArray<ChartSeriesDef>;
+  /** Título visible y encabezado del gráfico. */
   readonly title: string;
+  /** Resumen semántico expuesto en el `<caption>` de la tabla accesible. */
   readonly summary: string;
+  /** Clases CSS adicionales para el contenedor externo. */
   readonly className?: string | undefined;
 }
 
+/**
+ * Gráfico de barras responsivo que empareja el lienzo SVG con una tabla `sr-only` para lectores de pantalla.
+ *
+ * @example
+ * ```tsx
+ * <AccessibleBarChart
+ *   data={[{ label: "Ene", value: 12 }]}
+ *   summary="Distribución mensual de registros"
+ *   title="Registros por mes"
+ * />
+ * ```
+ */
 export function AccessibleBarChart({
   className,
   data,
@@ -51,6 +84,7 @@ export function AccessibleBarChart({
         <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">{title}</h3>
         <p className="text-xs text-muted-foreground">{summary}</p>
       </figcaption>
+      {/* SVG oculto para lectores de pantalla; initialDimension y minWidth=0 evitan avisos en SSR y desbordes flex */}
       <div aria-hidden="true" className="h-60 w-full min-w-0">
         <ResponsiveContainer
           height="100%"
@@ -115,6 +149,7 @@ export function AccessibleBarChart({
           </BarChart>
         </ResponsiveContainer>
       </div>
+      {/* Alternativa semántica oculta visualmente para preservar equivalencia en tecnologías asistivas */}
       <table className="sr-only">
         <caption>{title}</caption>
         <thead>
@@ -136,6 +171,23 @@ export function AccessibleBarChart({
   );
 }
 
+/**
+ * Gráfico de barras agrupadas multi-serie con tabla `sr-only` equivalente para accesibilidad.
+ *
+ * @example
+ * ```tsx
+ * <AccessibleGroupedBarChart
+ *   categoryKey="area"
+ *   data={[{ area: "A", activas: 4, cerradas: 2 }]}
+ *   series={[
+ *     { key: "activas", label: "Activas", fillVar: "var(--accent)" },
+ *     { key: "cerradas", label: "Cerradas", fillVar: "var(--muted)" },
+ *   ]}
+ *   summary="Comparativa por área"
+ *   title="Estado comparativo"
+ * />
+ * ```
+ */
 export function AccessibleGroupedBarChart({
   categoryKey,
   className,
@@ -167,6 +219,7 @@ export function AccessibleGroupedBarChart({
           ))}
         </div>
       </figcaption>
+      {/* SVG oculto para lectores de pantalla; initialDimension y minWidth=0 evitan avisos en SSR y desbordes flex */}
       <div aria-hidden="true" className="h-60 w-full min-w-0">
         <ResponsiveContainer
           height="100%"
@@ -202,6 +255,7 @@ export function AccessibleGroupedBarChart({
           </BarChart>
         </ResponsiveContainer>
       </div>
+      {/* Alternativa semántica oculta visualmente para preservar equivalencia en tecnologías asistivas */}
       <table className="sr-only">
         <caption>{title}</caption>
         <thead>

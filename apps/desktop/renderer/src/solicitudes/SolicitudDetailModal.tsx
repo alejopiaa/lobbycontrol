@@ -10,11 +10,15 @@ import {
   resolveStatusTone,
 } from "../shared/status-semantics";
 
+/** Propiedades del inspector lateral de detalle de una solicitud. */
 export interface SolicitudDetailModalProps {
   readonly selected: SolicitudListItem | null;
   readonly onClose: () => void;
+  /** Referencia al elemento disparador para restaurar el foco al cerrar. */
   readonly returnFocusRef: RefObject<HTMLButtonElement | null>;
+  /** Ajusta el cálculo de plazo mostrado según vista de solicitudes o pendientes de publicación. */
   readonly mode?: "solicitudes" | "por-publicar" | undefined;
+  /** Callback opcional para saltar al registro equivalente publicado por folio. */
   readonly onOpenPublicadaFolio?: ((folio: string) => void) | undefined;
   readonly onPrevious?: (() => void) | undefined;
   readonly onNext?: (() => void) | undefined;
@@ -23,6 +27,11 @@ export interface SolicitudDetailModalProps {
   readonly positionLabel?: string | undefined;
 }
 
+/**
+ * Inspector lateral con ficha resumida, cumplimiento temporal y detalle completo de materia.
+ *
+ * @param props - Registro activo, modo de cumplimiento y manejadores de cierre o navegación.
+ */
 export function SolicitudDetailModal({
   hasNext,
   hasPrevious,
@@ -46,6 +55,7 @@ export function SolicitudDetailModal({
         canOpenPublicada && selected ? (
           <Button
             onClick={() => {
+              // Cierra el inspector antes de cambiar de pestaña para evitar retener foco sobre un panel desmontado.
               const folio = selected.folio ?? "";
               onClose();
               onOpenPublicadaFolio?.(folio);

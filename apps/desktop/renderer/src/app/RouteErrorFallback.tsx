@@ -21,6 +21,7 @@ function describeRouteError(caught: unknown): {
   }
 
   const rawMessage = caught instanceof Error ? caught.message : "";
+  // Identifica fallos de carga de módulos diferidos tras recompilaciones o actualizaciones en caliente.
   const isChunkFailure =
     /dynamically imported module|failed to fetch|chunkloaderror|loading chunk/i.test(rawMessage);
 
@@ -41,6 +42,13 @@ function describeRouteError(caught: unknown): {
   };
 }
 
+/**
+ * Vista de contingencia para errores de ruta en React Router con detalle técnico colapsable.
+ *
+ * @param props - Propiedades de presentación y recuperación.
+ * @param props.fullscreen - Si es `true`, centra la tarjeta a pantalla completa (errores fuera del shell).
+ * @param props.onReload - Acción ejecutada al pulsar "Recargar vista".
+ */
 export function RouteErrorFallback({
   fullscreen = false,
   onReload = () => window.location.reload(),

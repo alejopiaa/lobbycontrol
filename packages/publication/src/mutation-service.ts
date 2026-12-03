@@ -7,6 +7,7 @@ import {
   type PublicationJournalEntry,
 } from "./types.js";
 
+/** Opciones de cancelación y marcado anticipado de commit para ejecutar una mutación remota. */
 export interface MutationExecutionOptions {
   readonly signal: AbortSignal;
   readonly markCommitted?: () => void;
@@ -16,6 +17,7 @@ function cancelled(): PublicationError {
   return new PublicationError("PUBLICATION_CANCELLED", "Se canceló la publicación.");
 }
 
+/** Coordina el envío idempotente de mutaciones remotas con reintentos, detección de conflictos y journal local. */
 export class MutationPublicationService<TPayload> {
   public constructor(
     private readonly transport: MutationTransport<TPayload>,
@@ -30,11 +32,19 @@ export class MutationPublicationService<TPayload> {
     }
   }
 
+  /**
+   * Publica una mutación verificando idempotencia previa, reintentando fallos transitorios y conservando journal ante incertidumbre.
+   *
+   * @param request - Operación, colección, entidad, ETag esperado y carga útil.
+   * @param options - Señal de cancelación y callback al confirmar persistencia remota.
+   * @returns Recibo remoto de la mutación confirmada.
+   */
   public async execute(
     request: MutationRequest<TPayload>,
     options: MutationExecutionOptions,
   ): Promise<MutationReceipt> {
     if (options.signal.aborted) throw cancelled();
+    // Si la operación ya existe en destino (ej. reintento tras corte), devuelve el recibo sin reaplicar.
     const known = await this.transport.findOperation(request.operationId, options.signal);
     if (known) {
       await this.journal.remove(request.operationId);
@@ -82,6 +92,7 @@ export class MutationPublicationService<TPayload> {
           await this.journal.remove(request.operationId);
           throw cancelled();
         }
+        // Persiste estado uncertain antes de lanzar para permitir reconciliación en el siguiente arranque.
         await this.journal.put({
           type: "mutation",
           operationId: request.operationId,
@@ -99,6 +110,7 @@ export class MutationPublicationService<TPayload> {
     throw new PublicationError("PUBLICATION_FAILED", "La publicación no pudo completarse.");
   }
 
+  /** Verifica en el transporte remoto el estado real de mutaciones inconclusas del journal y lo depura. */
   public async recover(signal: AbortSignal): Promise<readonly MutationReceipt[]> {
     const recovered: MutationReceipt[] = [];
     for (const entry of await this.journal.list()) {
@@ -112,4 +124,5 @@ export class MutationPublicationService<TPayload> {
   }
 }
 
+/** Variante de entrada de journal correspondiente a operaciones de mutación remota. */
 export type MutationJournalEntry = Extract<PublicationJournalEntry, { readonly type: "mutation" }>;

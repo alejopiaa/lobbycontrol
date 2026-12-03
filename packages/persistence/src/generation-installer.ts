@@ -63,6 +63,7 @@ interface CachedValidationEntry {
   readonly databaseStamps: Readonly<Record<DatabaseName, string>>;
 }
 
+// Combina inodo, tamaño y marcas de tiempo de base y WAL para invalidar caché sin re-hashear en cada consulta.
 function statStamp(file: string): string | null {
   try {
     const stat = fs.statSync(file, { bigint: true });
@@ -84,6 +85,7 @@ function isTransientWindowsLock(error: unknown): boolean {
   return error.code === "EPERM" || error.code === "EBUSY" || error.code === "EACCES";
 }
 
+// Absorbe bloqueos transitorios de antivirus o handles en Windows justo tras cerrar conexiones SQLite.
 async function renameDirectoryWithRetry(source: string, target: string): Promise<void> {
   const backoffMs = [50, 100, 200] as const;
   for (let attempt = 0; ; attempt += 1) {
@@ -100,6 +102,7 @@ async function renameDirectoryWithRetry(source: string, target: string): Promise
   }
 }
 
+/** Administra instalación atómica, recuperación por journal y validación con caché de generaciones SQLite. */
 export class GenerationInstaller {
   private readonly sqlite: NodeSqliteAdapter;
   private readonly validationCache = new Map<string, CachedValidationEntry>();
@@ -108,11 +111,18 @@ export class GenerationInstaller {
     this.sqlite = new NodeSqliteAdapter(limits);
   }
 
+  /** Lee el descriptor `active.json` si existe en el directorio raíz. */
   public readActive(rootDirectory: string): ActiveGeneration | null {
     const activeFile = path.join(rootDirectory, "active.json");
     return fs.existsSync(activeFile) ? parseJson<ActiveGeneration>(activeFile) : null;
   }
 
+  /**
+   * Instala en staging una nueva generación de las cuatro bases, registra puntos de recuperación y conmuta `active.json`.
+   *
+   * @param input - Directorio raíz, identificador único, rutas origen y punto de fallo simulado opcional.
+   * @returns Descriptor congelado de la generación recién activada.
+   */
   public async install(input: InstallGenerationInput): Promise<ActiveGeneration> {
     assertGenerationId(input.generationId);
     this.recover(input.rootDirectory);
@@ -175,6 +185,12 @@ export class GenerationInstaller {
     return active;
   }
 
+  /**
+   * Resuelve journals pendientes tras caídas intermedias completando la activación válida o revirtiendo al estado previo.
+   *
+   * @param rootDirectory - Directorio raíz que contiene `active.json`, `generations/` y el journal.
+   * @returns Generación activa tras recuperar, o `null` si aún no existe ninguna.
+   */
   public recover(rootDirectory: string): ActiveGeneration | null {
     this.validationCache.delete(path.resolve(rootDirectory));
     const journalFile = path.join(rootDirectory, "install-journal.json");
@@ -183,6 +199,7 @@ export class GenerationInstaller {
     assertGenerationId(journal.generationId);
     const active = this.readActive(rootDirectory);
     const candidateIsActive = active?.generationId === journal.generationId;
+    // Si el descriptor ya apuntaba a la nueva generación, intenta validarla antes de decidir rollback.
     if (journal.state === "descriptor-switched" && candidateIsActive) {
       try {
         const validated = this.validateActive(rootDirectory);
@@ -214,6 +231,12 @@ export class GenerationInstaller {
     return this.validateActive(rootDirectory);
   }
 
+  /**
+   * Verifica hashes SHA-256 y digests lógicos de la generación activa aprovechando stamps cacheados cuando no hay cambios.
+   *
+   * @param rootDirectory - Directorio raíz de persistencia.
+   * @returns Descriptor validado o `null` cuando no hay generación instalada.
+   */
   public validateActive(rootDirectory: string): ActiveGeneration | null {
     const cacheKey = path.resolve(rootDirectory);
     const activeFile = path.join(rootDirectory, "active.json");
@@ -260,6 +283,7 @@ export class GenerationInstaller {
       }
     }
     const finalActiveStamp = statStamp(activeFile);
+    // Solo memoriza el resultado si active.json no cambió mientras se inspeccionaban los cuatro archivos.
     if (
       finalActiveStamp === activeFileStamp &&
       DATABASE_NAMES.every((name) => typeof databaseStamps[name] === "string")
@@ -273,6 +297,13 @@ export class GenerationInstaller {
     return active;
   }
 
+  /**
+   * Recalcula hash SHA-256 y digest lógico de una sola base tras una mutación local y actualiza `active.json`.
+   *
+   * @param rootDirectory - Directorio raíz de persistencia.
+   * @param database - Nombre de la base mutada cuyo recibo debe refrescarse.
+   * @returns Descriptor `ActiveGeneration` actualizado con el nuevo recibo.
+   */
   public refreshDatabaseReceipt(rootDirectory: string, database: DatabaseName): ActiveGeneration {
     const cacheKey = path.resolve(rootDirectory);
     const previousCache = this.validationCache.get(cacheKey);

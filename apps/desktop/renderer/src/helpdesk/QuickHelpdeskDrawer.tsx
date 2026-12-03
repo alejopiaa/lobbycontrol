@@ -82,6 +82,14 @@ function buildDefaultValues(defaultCategory = ""): QuickTicketValues {
   };
 }
 
+/**
+ * Panel lateral deslizable para registrar rápidamente una asistencia desde cualquier ruta.
+ *
+ * @param props - Propiedades de control del cajón lateral.
+ * @param props.open - Indica si el cajón debe mostrarse abierto.
+ * @param props.onOpenChange - Callback invocado al solicitar apertura o cierre.
+ * @param props.onDraftStateChange - Notifica al contenedor si existen datos sin guardar.
+ */
 export function QuickHelpdeskDrawer({
   onDraftStateChange,
   onOpenChange,
@@ -103,6 +111,7 @@ export function QuickHelpdeskDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [exportingAction, setExportingAction] = useState<"eml" | "pdf" | null>(null);
   const [openedAt] = useState(() => new Date());
+  // Mantiene el nodo montado durante la transición de salida antes de desmontar al cerrar.
   const [rendered, setRendered] = useState(open);
 
   const asideRef = useRef<HTMLElement | null>(null);
@@ -300,6 +309,7 @@ export function QuickHelpdeskDrawer({
           ? `Asistencia ${res.data.ticket.code} actualizada.`
           : `Asistencia ${res.data.ticket.code} registrada correctamente.`,
       );
+      // Notifica a vistas activas de mesa de ayuda para recargar su listado sin acoplar estado global.
       window.dispatchEvent(new CustomEvent("lobbycontrol:helpdesk-updated"));
     } catch {
       notify.error("No se pudo guardar la atención técnica.");
@@ -424,6 +434,7 @@ export function QuickHelpdeskDrawer({
   const handlePanelKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") {
       if (showContactSuggestions || showSubjectSuggestions) {
+        // Cierra primero los desplegables internos evitando que Escape cierre el cajón completo.
         event.stopPropagation();
         setShowContactSuggestions(false);
         setShowSubjectSuggestions(false);

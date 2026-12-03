@@ -98,6 +98,13 @@ function publicFailure(error: unknown): ApplicationError {
       );
 }
 
+/**
+ * Pestaña de seguimiento e inspección de solicitudes de incorporación de sujetos pasivos (SISPH).
+ *
+ * @param props - Servicio de dominio y notificador opcional de conteo total.
+ * @param props.service - Servicio de aplicación para consultar incorporaciones SISPH.
+ * @param props.onTotalChange - Callback invocado con el total de registros para actualizar el badge de pestaña.
+ */
 export function SujetosPasivosIncorporacionesTab({
   onTotalChange,
   service,
@@ -143,6 +150,7 @@ export function SujetosPasivosIncorporacionesTab({
   );
 
   const load = useCallback(async () => {
+    // Guarda de versión para descartar resultados antiguos si cambian filtros mientras hay consultas activas.
     const version = ++requestVersion.current;
     setLoading(true);
     setError(null);
@@ -257,6 +265,7 @@ export function SujetosPasivosIncorporacionesTab({
           <button
             className="block w-full truncate text-left font-mono font-medium text-primary hover:underline focus-visible:underline focus-visible:outline-none"
             onClick={(event) => {
+              // Evita ejecutar dos veces la selección sobre el onRowClick de la fila.
               event.stopPropagation();
               detailTrigger.current = event.currentTarget;
               setSelected(row);

@@ -80,6 +80,7 @@ import {
   type ViajeListQueryRecord,
 } from "./types.js";
 
+/** Contrato mínimo de inspección de integridad y respaldo para cada repositorio de base de datos. */
 export interface DatabaseLifecycleRepository {
   readonly database: DatabaseName;
   inspect(rootDirectory: string): DatabaseHealth;
@@ -115,6 +116,7 @@ abstract class ActiveGenerationRepository implements DatabaseLifecycleRepository
   }
 }
 
+/** Repositorio de solo lectura sobre la generación activa de `data.db` (tablero, listados y búsquedas). */
 export class DataSnapshotRepository extends ActiveGenerationRepository {
   public constructor(sqlite: NodeSqliteAdapter, generations: GenerationInstaller) {
     super("data", sqlite, generations);
@@ -299,6 +301,7 @@ export class DataSnapshotRepository extends ActiveGenerationRepository {
   }
 }
 
+/** Repositorio de identidad sobre `users.db` para autorización, representaciones y staging de usuarios. */
 export class UserDirectoryRepository extends ActiveGenerationRepository {
   public constructor(sqlite: NodeSqliteAdapter, generations: GenerationInstaller) {
     super("users", sqlite, generations);
@@ -377,6 +380,7 @@ export class UserDirectoryRepository extends ActiveGenerationRepository {
   }
 }
 
+/** Repositorio transaccional sobre `app.db` con refresco de recibo criptográfico tras cada escritura. */
 export class HelpdeskRepository extends ActiveGenerationRepository {
   public constructor(sqlite: NodeSqliteAdapter, generations: GenerationInstaller) {
     super("app", sqlite, generations);
@@ -664,6 +668,7 @@ export class HelpdeskRepository extends ActiveGenerationRepository {
   }
 }
 
+/** Repositorio sobre `local.db` para estado de sincronización, alertas gestionadas y correlativos RAP. */
 export class LocalMetadataRepository extends ActiveGenerationRepository {
   public constructor(sqlite: NodeSqliteAdapter, generations: GenerationInstaller) {
     super("local", sqlite, generations);
@@ -748,6 +753,7 @@ export class LocalMetadataRepository extends ActiveGenerationRepository {
   }
 }
 
+/** Repositorio administrativo para inspección segura multi-base, lectura de logs y auditorías semanales. */
 export class AdministrativeRepository {
   public constructor(
     private readonly sqlite: NodeSqliteAdapter,
@@ -829,6 +835,7 @@ export class AdministrativeRepository {
   }
 }
 
+/** Fachada principal que agrupa repositorios por base, instalación de generaciones, snapshots e importación Excel. */
 export class PersistenceService {
   public readonly data: DataSnapshotRepository;
   public readonly users: UserDirectoryRepository;
@@ -867,6 +874,12 @@ export class PersistenceService {
     return this.snapshots.installBootstrap(input);
   }
 
+  /**
+   * Valida un libro `.xlsx`, clona la generación activa en staging, importa las hojas y promueve una nueva generación.
+   *
+   * @param input - Rutas de trabajo, archivo Excel autorizado, identificador de generación y operador.
+   * @returns Identificador promovido, SHA-256 de `data.db` y estadísticas por hoja.
+   */
   public async importExcel(input: DataImportInputRecord): Promise<DataImportResultRecord> {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.generationId)) {
       throw new PersistenceError(

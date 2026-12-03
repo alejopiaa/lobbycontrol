@@ -113,7 +113,9 @@ const severityMethod = {
   warning: console.warn,
 } as const;
 
+/** Registro compartido de permisos efímeros sobre rutas de carpetas/archivos autorizadas por diálogo nativo. */
 export const fileGrantRegistry = new FileGrantRegistry();
+/** Registro compartido de tokens opacos para revelar artefactos recién generados sin exponer rutas al renderer. */
 export const artifactGrantRegistry = new ArtifactGrantRegistry();
 
 function appendPersistentLog(
@@ -157,6 +159,13 @@ const APP_SYNC_TTL_MS = 30_000;
 let lastAppSyncAt: number | null = null;
 let inFlightAppSync: Promise<void> | null = null;
 
+/**
+ * Reconcilia mutaciones remotas de `app.db` desde SharePoint respetando un TTL de caché
+ * y deduplicando descargas concurrentes mediante `inFlightAppSync`.
+ *
+ * @param signal - Señal de cancelación de la operación invocadora.
+ * @param force - Si es `true`, ignora el TTL vigente y propaga errores de sincronización al llamador.
+ */
 async function syncAppFromSharePoint(signal: AbortSignal, force = false): Promise<void> {
   if (!force && lastAppSyncAt !== null && Date.now() - lastAppSyncAt < APP_SYNC_TTL_MS) {
     return;
@@ -192,6 +201,19 @@ async function syncAppFromSharePoint(signal: AbortSignal, force = false): Promis
   return inFlightAppSync;
 }
 
+/**
+ * Publica una mutación sobre `app.db` con control optimista por `ETag` y sincroniza el ETag local tras confirmar.
+ *
+ * @param collection - Nombre de la colección o tabla lógica modificada.
+ * @param entityId - Identificador único de la entidad dentro de la colección.
+ * @param operationId - Identificador idempotente de la operación en curso.
+ * @param payload - Carga serializada de la mutación a publicar.
+ * @param expectedEtag - Versión ETag esperada para prevenir sobreescrituras concurrentes.
+ * @param signal - Señal de cancelación de la operación.
+ * @param markCommitted - Callback que marca la operación IPC como no cancelable antes de escribir en remoto.
+ * @param syncLocalEtag - Si es `true`, persiste inmediatamente el nuevo ETag confirmado en la base local.
+ * @returns Nuevo `ETag` confirmado por el backend remoto.
+ */
 async function syncPublishedAppMutation(
   collection: string,
   entityId: string,
@@ -211,6 +233,7 @@ async function syncPublishedAppMutation(
       markCommitted,
     );
   } catch (error) {
+    // Ante conflicto optimista invalida el TTL y fuerza reconciliación para que la siguiente lectura refleje el estado remoto.
     if (error instanceof PublicationError && error.code === "PUBLICATION_CONFLICT") {
       lastAppSyncAt = null;
       await syncAppFromSharePoint(signal, true).catch(() => undefined);
@@ -1426,6 +1449,16 @@ const synchronizeSnapshot =
     }
   };
 
+/**
+ * Genera una copia consistente de la base `data` o `users` en staging antes de publicarla como snapshot firmado,
+ * asegurando la eliminación del archivo temporal al finalizar.
+ *
+ * @param kind - Base objetivo (`data` o `users`).
+ * @param operationId - Identificador único de la operación usado para nombrar el archivo temporal.
+ * @param signal - Señal de cancelación.
+ * @param markCommitted - Callback que fija el punto de no retorno antes de subir el snapshot.
+ * @returns Resultado de la publicación remota del snapshot.
+ */
 async function stageAndPublishSnapshot(
   kind: "data" | "users",
   operationId: string,
@@ -2215,6 +2248,7 @@ const reportSequenceSet: OperationHandler = async (context, payload) => {
   }
 };
 
+/** Catálogo completo de manejadores IPC expuestos al despachador central, indexado por `OperationId`. */
 export const platformHandlers: Readonly<Partial<Record<OperationId, OperationHandler>>> = {
   "admin.read": adminRead,
   "users.create": adminUserMutation("create"),

@@ -12,6 +12,8 @@ describe("política de navegación", () => {
       "https://lobbycontrol/index.html",
       "app://otro/index.html",
       "app://usuario@lobbycontrol/index.html",
+      "app://lobbycontrol:4312/index.html",
+      "app://usuario:clave@lobbycontrol/index.html",
       "file:///C:/privado.txt",
       "javascript:alert(1)",
       "no-es-url",

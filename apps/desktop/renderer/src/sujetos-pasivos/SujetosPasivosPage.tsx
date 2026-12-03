@@ -116,6 +116,12 @@ function publicFailure(error: unknown): ApplicationError {
       );
 }
 
+/**
+ * Página del módulo de sujetos pasivos con pestañas de directorio histórico e incorporaciones.
+ *
+ * @param props - Propiedades de configuración.
+ * @param props.service - Servicio opcional inyectado para pruebas o aislamiento.
+ */
 export function SujetosPasivosPage({
   service: suppliedService,
 }: {
@@ -264,6 +270,7 @@ function SujetosPasivosDirectoryTab({
     const copiedOk = await copyTextToClipboard(row.rut);
     if (!copiedOk) return;
     setCopiedId(row.id);
+    // Cancela el timeout anterior si el usuario copia consecutivamente varios RUN antes de 1600 ms.
     if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
     copyTimer.current = window.setTimeout(() => setCopiedId(null), 1600);
   }, []);
@@ -278,6 +285,7 @@ function SujetosPasivosDirectoryTab({
   });
 
   const filterTokens = useMemo<ReadonlyArray<FilterTokenDef>>(() => {
+    // Inserta Tipo de Fecha inmediatamente después de Vigencia para conservar el orden temporal antes de Dirección y rango.
     const [validityToken, ...restTokens] = scopeTokens;
     const dateTypeToken: FilterTokenDef = {
       id: "dateType",

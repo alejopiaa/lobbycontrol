@@ -25,6 +25,7 @@ function createEmptyDatabaseFile(filePath: string): void {
   handle.close();
 }
 
+/** Instala bootstraps iniciales y actualizaciones de snapshots comprimidos `.db.gz` sobre generaciones atómicas. */
 export class SnapshotInstaller {
   public constructor(
     private readonly generations: GenerationInstaller,
@@ -32,6 +33,7 @@ export class SnapshotInstaller {
     private readonly limits: PersistenceLimits = DEFAULT_PERSISTENCE_LIMITS,
   ) {}
 
+  // Descomprime en streaming midiendo bytes reales y SHA-256 al vuelo para abortar si supera el tope o difiere del manifiesto.
   private async restoreCompressedSnapshot(
     snapshot: InstallBootstrapSnapshotInput,
     destination: string,
@@ -75,6 +77,12 @@ export class SnapshotInstaller {
     }
   }
 
+  /**
+   * Instala por única vez la generación inicial descargando `users.db` y `data.db` y creando `app.db`/`local.db`.
+   *
+   * @param input - Directorio raíz, identificador inicial y descriptores verificados de ambos snapshots.
+   * @returns Generación activa instalada (o la existente si ya había sido inicializada).
+   */
   public async installBootstrap(input: InstallBootstrapInput): Promise<ActiveGeneration> {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.generationId)) {
       throw new PersistenceError("GENERATION_INVALID", "La generación no es válida.");
@@ -145,6 +153,12 @@ export class SnapshotInstaller {
     }
   }
 
+  /**
+   * Instala una nueva generación reemplazando `data` o `users`, registrando historial en `local.db` y preservando tablas locales.
+   *
+   * @param input - Snapshot comprimido destino, hashes esperados, generación remota y dirección de sync.
+   * @returns Nueva generación activa validada.
+   */
   public async install(input: InstallSnapshotInput): Promise<ActiveGeneration> {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.generationId)) {
       throw new PersistenceError("GENERATION_INVALID", "La generación no es válida.");

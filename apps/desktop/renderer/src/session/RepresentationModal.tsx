@@ -20,6 +20,13 @@ function normalizeRutDigits(value: string): string {
   return value.toLowerCase().replace(/[^0-9k]/g, "");
 }
 
+/**
+ * Modal de perfil de usuario para consultar rol, cerrar sesión o alternar representación activa.
+ *
+ * @param props - Control de visibilidad del modal.
+ * @param props.open - Indica si el modal está visible.
+ * @param props.onOpenChange - Callback para abrir o cerrar el modal.
+ */
 export function RepresentationModal({
   onOpenChange,
   open,
@@ -81,6 +88,7 @@ export function RepresentationModal({
     });
   }, [normalizedTerms, sortedRepresentations]);
 
+  // Acota los nodos DOM visibles inicialmente para mantener fluido el render con directorios extensos.
   const visibleLimit = normalizedTerms.length === 0 ? INITIAL_VISIBLE_LIMIT : SEARCH_VISIBLE_LIMIT;
   const visibleItems = useMemo(
     () => filteredRepresentations.slice(0, visibleLimit),
@@ -90,6 +98,7 @@ export function RepresentationModal({
   const handleSelectRut = (nextRut: string) => {
     const target = representations.find((item) => item.rut === nextRut) ?? null;
     void switchRepresentation(target).then(() => {
+      // Abandona rutas globales antes de quedar bloqueado por permisos al asumir una representación específica.
       if (target && ADMIN_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
         void navigate("/");
       }

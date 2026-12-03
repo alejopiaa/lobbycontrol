@@ -3,6 +3,10 @@ import { Popover, PopoverContent, PopoverTrigger, StatusIndicator } from "@lobby
 import { useEffect, useState } from "react";
 import { formatShortDate } from "../shared/status-semantics";
 
+/**
+ * Indicador de conectividad en cabecera con popover bajo demanda sobre el estado
+ * de generaciones sincronizadas en persistencia.
+ */
 export function SyncStatusPopover() {
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? navigator.onLine : true,
@@ -34,6 +38,7 @@ export function SyncStatusPopover() {
     <Popover
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
+        // Consulta el estado IPC únicamente al abrir para evitar sondeos periódicos en cabecera.
         if (nextOpen) void loadStatus();
       }}
       open={open}

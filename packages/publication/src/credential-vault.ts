@@ -9,6 +9,7 @@ import {
 import { Ed25519SnapshotSigner } from "./ed25519.js";
 import { PublicationError, type SnapshotKind, type SnapshotSigner } from "./types.js";
 
+/** Puerto de cifrado protegido del sistema operativo usado por la bóveda de credenciales. */
 export interface CredentialStoragePort {
   isAsyncEncryptionAvailable(): Promise<boolean>;
   getSelectedStorageBackend?(): string;
@@ -20,6 +21,7 @@ export interface CredentialStoragePort {
   }>;
 }
 
+/** Puerto de política que valida si un correo y huella de clave están habilitados para publicar. */
 export interface PublisherTrustPort {
   authorize(
     publisherEmail: string,
@@ -29,6 +31,7 @@ export interface PublisherTrustPort {
   ): Promise<boolean>;
 }
 
+/** Estado operativo actual de la credencial local de firma para publicación. */
 export interface PublisherCredentialStatus {
   readonly encryptionAvailable: boolean;
   readonly credentialReady: boolean;
@@ -100,6 +103,10 @@ function parseProtected(value: string): ProtectedCredential {
   throw new PublicationError("KEY_STORAGE_INVALID", "La credencial local no es válida.");
 }
 
+/**
+ * Bóveda local que almacena la clave privada Ed25519 de publicación cifrada mediante {@link CredentialStoragePort}
+ * y la vincula a la cuenta autorizada sin exponerla fuera del flujo de firma.
+ */
 export class PublisherCredentialVault {
   private busy = false;
   private readonly directory: string;
@@ -114,6 +121,7 @@ export class PublisherCredentialVault {
     this.file = path.join(this.directory, "publisher-credential.bin");
   }
 
+  /** Consulta disponibilidad de cifrado, estado listo/ocupado y metadatos públicos sin exponer la clave privada. */
   public async status(
     publisherEmail: string,
     scope: SnapshotKind,
@@ -152,6 +160,14 @@ export class PublisherCredentialVault {
     }
   }
 
+  /**
+   * Descifra una credencial portable, verifica confianza del publicador y la persiste cifrada vinculada al correo.
+   *
+   * @param input - Bytes del archivo de credencial portable seleccionado.
+   * @param password - Contraseña de desbloqueo del archivo portable.
+   * @param publisherEmail - Correo autenticado al que quedará asociada la credencial local.
+   * @returns Identificador y huella SHA-256 de la llave importada.
+   */
   public async import(
     input: Buffer,
     password: string,
@@ -190,6 +206,14 @@ export class PublisherCredentialVault {
     });
   }
 
+  /**
+   * Desbloquea temporalmente la clave privada Ed25519 en memoria para ejecutar `operation`, borrando buffers al terminar.
+   *
+   * @param publisherEmail - Correo de la sesión activa que solicita firmar.
+   * @param scope - Ámbito de snapshot (`data` o `users`) verificado contra confianza.
+   * @param operation - Callback que recibe el firmador activo mientras dura el préstamo en memoria.
+   * @returns Resultado devuelto por `operation`.
+   */
   public async withSigner<T>(
     publisherEmail: string,
     scope: SnapshotKind,
@@ -222,6 +246,7 @@ export class PublisherCredentialVault {
         );
       }
       const value = parseProtected(decrypted.result);
+      // En credenciales v2 exige coincidencia exacta de correo para evitar uso cruzado entre perfiles en el mismo equipo.
       if (value.schemaVersion === 2 && value.boundEmail !== normalizedEmail) {
         throw new PublicationError(
           "PUBLISHER_KEY_INVALID",
@@ -238,6 +263,7 @@ export class PublisherCredentialVault {
         ) {
           throw new PublicationError("PUBLISHER_KEY_INVALID", "La clave local no está autorizada.");
         }
+        // Migra credenciales v1 heredadas al esquema v2 vinculado por correo o re-cifra si el proveedor OS lo requiere.
         if (decrypted.shouldReEncrypt || value.schemaVersion === 1) {
           const upgraded: ProtectedCredentialV2 = {
             schemaVersion: 2,
@@ -281,6 +307,7 @@ export class PublisherCredentialVault {
     }
   }
 
+  // Serializa operaciones sobre publisher-credential.bin evitando carreras entre importación y firma.
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     if (this.busy)
       throw new PublicationError("KEY_STORAGE_BUSY", "La credencial está en uso.", true);

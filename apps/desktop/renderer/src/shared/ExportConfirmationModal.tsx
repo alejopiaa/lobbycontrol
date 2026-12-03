@@ -3,20 +3,27 @@ import { CheckCircle2, FileSpreadsheet, FileText, FolderOpen, AlertTriangle } fr
 import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { EXCEL_MAX_EXPORT_ROWS, PDF_MAX_EXPORT_ROWS } from "./export-helpers";
 
+/** Formato de salida admitido por el flujo unificado de exportación. */
 export type ExportFormat = "excel" | "pdf";
+/** Fases de la máquina de estados del modal de exportación. */
 export type ExportPhase = "confirm" | "running" | "done" | "error";
 
+/** Alcance seleccionado por el usuario antes de iniciar la exportación. */
 export interface ExportScopeSelection {
   readonly scope: "page" | "custom" | "all";
   readonly maxRows: number;
 }
 
+/** Contexto entregado al ejecutor de exportación para reportar progreso y abortar. */
 export interface ExportExecuteContext {
   readonly selection: ExportScopeSelection;
+  /** Actualiza el porcentaje (0-100) y la descripción visible de la etapa actual. */
   readonly updateProgress: (percent: number, stageLabel: string) => void;
+  /** Señal de cancelación cooperativa cuando el usuario aborta una tarea larga. */
   readonly signal: AbortSignal;
 }
 
+/** Resultado devuelto tras finalizar o cancelar una exportación. */
 export interface ExportOutcome {
   readonly fileName: string;
   readonly artifactId: string | null;
@@ -26,20 +33,27 @@ export interface ExportOutcome {
   readonly summaryDetail?: string | undefined;
 }
 
+/** Configuración pasada a {@link useExportModal} para preparar una exportación. */
 export interface OpenExportOptions {
   readonly format: ExportFormat;
   readonly moduleTitle: string;
+  /** Sustantivo en plural que describe los elementos exportados (ej. "solicitudes"). */
   readonly itemLabel: string;
   readonly totalCount: number;
   readonly currentPageCount: number;
   readonly activeFiltersSummary?: string | undefined;
   readonly defaultFileName: string;
+  /** Etiqueta alternativa para el campo de archivo sugerido (ej. "Destino"). */
   readonly targetLabel?: string | undefined;
   readonly summaryNote?: string | undefined;
+  /** Habilita el botón de cancelación cooperativa mientras está en fase `running`. */
   readonly allowCancelRunning?: boolean | undefined;
+  /** Permite elegir entre página actual, todo o cantidad personalizada; si es `false` procesa todo. */
   readonly allowScopeSelection?: boolean | undefined;
   readonly maxRows?: number | undefined;
+  /** Función asíncrona que recopila los datos y genera el archivo final. */
   readonly execute: (context: ExportExecuteContext) => Promise<ExportOutcome>;
+  /** Abre el archivo o carpeta resultante en el explorador del sistema operativo. */
   readonly onRevealArtifact: (artifactId: string) => Promise<unknown>;
 }
 
@@ -76,6 +90,7 @@ function scopeLabelClass(enabled: boolean): string {
 
 function formatExportErrorMessage(caught: unknown): string {
   if (caught instanceof Error && caught.message) {
+    // Evita mostrar arreglos JSON crudos de Zod directamente al usuario en la alerta de error.
     if (caught.name === "ZodError" || /^\s*\[\s*\{/.test(caught.message)) {
       return "Los datos del reporte no cumplen el formato esperado para generar el archivo.";
     }
@@ -84,6 +99,7 @@ function formatExportErrorMessage(caught: unknown): string {
   return "No fue posible completar la exportación.";
 }
 
+/** Propiedades controladas del componente {@link ExportConfirmationModal}. */
 export interface ExportConfirmationModalProps {
   readonly open: boolean;
   readonly options: OpenExportOptions | null;
@@ -103,6 +119,15 @@ export interface ExportConfirmationModalProps {
   readonly onClose: () => void;
 }
 
+/**
+ * Modal multipaso para confirmar alcance, monitorear progreso y abrir archivos exportados en Excel o PDF.
+ *
+ * @param props - Estado de fase actual, alcance seleccionado y manejadores del flujo.
+ * @example
+ * ```tsx
+ * <ExportConfirmationModal open={open} options={opts} phase={phase} ... />
+ * ```
+ */
 export function ExportConfirmationModal({
   cancelling = false,
   customInput,
@@ -224,6 +249,7 @@ export function ExportConfirmationModal({
     <UniversalModalLayout
       footer={footer}
       onOpenChange={(nextOpen) => {
+        // Bloquea cierre por clic externo o Escape mientras hay una generación en curso.
         if (!nextOpen && phase !== "running") {
           onClose();
         }
@@ -453,6 +479,15 @@ export function ExportConfirmationModal({
   );
 }
 
+/**
+ * Hook que administra estado, cancelación e interfaz del modal de exportación reutilizable.
+ *
+ * @returns Bandera `exporting`, disparador `openExport` y nodo JSX `exportModal`.
+ * @example
+ * ```tsx
+ * const { exporting, openExport, exportModal } = useExportModal();
+ * ```
+ */
 // eslint-disable-next-line react-refresh/only-export-components
 export function useExportModal() {
   const [open, setOpen] = useState(false);
@@ -496,6 +531,7 @@ export function useExportModal() {
 
   const closeModal = useCallback(() => {
     if (phase === "running") return;
+    // Invalida ejecuciones previas pendientes antes de ocultar el modal.
     activeRunId.current += 1;
     abortControllerRef.current = null;
     setCancelling(false);

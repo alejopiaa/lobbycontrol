@@ -1,5 +1,7 @@
+/** Categoría de snapshot remoto publicable o sincronizable. */
 export type SnapshotKind = "data" | "users";
 
+/** Metadatos canónicos previos a la firma Ed25519 de un snapshot comprimido. */
 export interface SnapshotManifestUnsigned {
   readonly schemaVersion: 1;
   readonly kind: SnapshotKind;
@@ -16,20 +18,24 @@ export interface SnapshotManifestUnsigned {
   readonly signatureAlgorithm: "ed25519";
 }
 
+/** Manifiesto completo de snapshot incluyendo la firma Ed25519 en Base64. */
 export interface SnapshotManifest extends SnapshotManifestUnsigned {
   readonly signature: string;
 }
 
+/** Artefacto local comprimido acompañado de su manifiesto firmado listo para publicación. */
 export interface PreparedSnapshot {
   readonly compressedFile: string;
   readonly manifest: SnapshotManifest;
 }
 
+/** Estado de cabecera remota (`version_<kind>.json`) junto a su ETag CAS actual. */
 export interface SnapshotHead {
   readonly etag: string;
   readonly manifest: SnapshotManifest | null;
 }
 
+/** Confirmación emitida tras publicar o sincronizar exitosamente un snapshot. */
 export interface SnapshotReceipt {
   readonly operationId: string;
   readonly kind: SnapshotKind;
@@ -39,6 +45,7 @@ export interface SnapshotReceipt {
   readonly confirmed: true;
 }
 
+/** Petición idempotente de mutación sobre una entidad remota protegida por ETag esperado. */
 export interface MutationRequest<TPayload> {
   readonly operationId: string;
   readonly collection: string;
@@ -47,6 +54,7 @@ export interface MutationRequest<TPayload> {
   readonly payload: TPayload;
 }
 
+/** Recibo confirmado de una mutación remota aplicada o recuperada. */
 export interface MutationReceipt {
   readonly operationId: string;
   readonly collection: string;
@@ -65,17 +73,21 @@ export interface MutationApplied {
   readonly receipt: MutationReceipt;
 }
 
+/** Unión discriminada del resultado directo del transporte ante una mutación remota. */
 export type MutationResult = MutationConflict | MutationApplied;
 
+/** Puerto de firma y verificación criptográfica de manifiestos de snapshot. */
 export interface SnapshotSigner {
   sign(manifest: SnapshotManifestUnsigned): Promise<SnapshotManifest>;
   verify(manifest: SnapshotManifest): Promise<boolean>;
 }
 
+/** Puerto de verificación criptográfica de manifiestos firmados. */
 export interface SnapshotVerifier {
   verify(manifest: SnapshotManifest): Promise<boolean>;
 }
 
+/** Puerto de transporte remoto para binarios y manifiestos con compare-and-swap por ETag. */
 export interface SnapshotTransport {
   readHead(kind: SnapshotKind, signal: AbortSignal): Promise<SnapshotHead>;
   uploadBinary(
@@ -116,12 +128,14 @@ export interface RemoteMutationRecord {
   readonly committedAt: string;
 }
 
+/** Puerto de transporte para aplicar y consultar mutaciones idempotentes por entidad. */
 export interface MutationTransport<TPayload> {
   findOperation(operationId: string, signal: AbortSignal): Promise<MutationReceipt | null>;
   apply(request: MutationRequest<TPayload>, signal: AbortSignal): Promise<MutationResult>;
   listAll?(signal: AbortSignal): Promise<readonly RemoteMutationRecord[]>;
 }
 
+/** Entrada persistida en el journal local de publicación para recuperación ante fallos. */
 export type PublicationJournalEntry =
   | {
       readonly type: "mutation";
@@ -141,6 +155,7 @@ export type PublicationJournalEntry =
       readonly updatedAt: string;
     };
 
+/** Contrato de persistencia del journal de publicación y sincronización. */
 export interface PublicationJournal {
   get(operationId: string): Promise<PublicationJournalEntry | null>;
   put(entry: PublicationJournalEntry): Promise<void>;
@@ -148,6 +163,7 @@ export interface PublicationJournal {
   list(): Promise<readonly PublicationJournalEntry[]>;
 }
 
+/** Error controlado de publicación con código diagnóstico y bandera de reintento seguro. */
 export class PublicationError extends Error {
   public constructor(
     public readonly code: string,

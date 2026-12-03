@@ -32,6 +32,7 @@ import {
 } from "@lobbycontrol/ui";
 import { lazy, Suspense, useState } from "react";
 
+// Carga diferida del gráfico para evitar incluir Recharts en el chunk inicial si no se abre el catálogo.
 const LazyBarChart = lazy(async () => {
   const { AccessibleBarChart } = await import("@lobbycontrol/ui/chart");
   return { default: AccessibleBarChart };
@@ -70,6 +71,7 @@ function ExampleForm() {
   );
 }
 
+/** Vista de catálogo interno que exhibe las primitivas de `@lobbycontrol/ui` y sus estados accesibles. */
 export function ComponentCatalog() {
   const [date, setDate] = useState<Date>();
   const [page, setPage] = useState(1);

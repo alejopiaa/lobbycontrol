@@ -12,6 +12,7 @@ export const fileGrantIdSchema = z.string().regex(/^fg_[A-Za-z0-9_-]{24,128}$/);
 export const artifactIdSchema = z.string().regex(/^ar_[A-Za-z0-9_-]{24,128}$/);
 
 const publicDetailValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
+// Bloquea claves sensibles para evitar filtrar secretos, rutas internas o trazas hacia el proceso renderer.
 const forbiddenPublicDetailKey = /cookie|password|path|secret|stack|token/i;
 
 export const publicErrorDetailsSchema = z
@@ -32,16 +33,25 @@ export const publicErrorSchema = z
   })
   .strict();
 
+/** Estructura normalizada de error público cruzado por IPC. */
 export type PublicError = z.infer<typeof publicErrorSchema>;
+/** Sobre estándar de petición tipada enviada desde el renderer al proceso main. */
 export type RequestEnvelope<TPayload> = Readonly<{
   schemaVersion: ContractVersion;
   requestId: string;
   payload: TPayload;
 }>;
+/** Sobre estándar de respuesta IPC con resultado exitoso o error público acotado. */
 export type ResultEnvelope<TData> =
   | Readonly<{ ok: true; data: TData; correlationId: string }>
   | Readonly<{ ok: false; error: PublicError }>;
 
+/**
+ * Construye el esquema Zod estricto para validar peticiones IPC con versión de contrato y UUID.
+ *
+ * @param payload - Esquema específico de la carga útil de la operación.
+ * @returns Esquema compuesto del sobre de petición.
+ */
 export function requestEnvelopeSchema<TPayload extends z.ZodType>(payload: TPayload) {
   return z
     .object({
@@ -52,6 +62,12 @@ export function requestEnvelopeSchema<TPayload extends z.ZodType>(payload: TPayl
     .strict();
 }
 
+/**
+ * Construye el esquema de unión discriminada para respuestas IPC exitosas o fallidas.
+ *
+ * @param data - Esquema de datos devueltos cuando `ok` es `true`.
+ * @returns Esquema discriminado por el campo `ok`.
+ */
 export function resultEnvelopeSchema<TData extends z.ZodType>(data: TData) {
   return z.discriminatedUnion("ok", [
     z
@@ -789,6 +805,7 @@ export const helpdeskDepartmentMutationResultSchema = z
   })
   .strict();
 export const inspectorDatabaseSchema = z.enum(["data", "users", "app", "local"]);
+// Lista blanca explícita de tablas consultables por el inspector para evitar inyección SQL en nombres de tabla.
 export const inspectorTableAllowlist = {
   data: [
     "solicitudes_sh",
@@ -1567,6 +1584,7 @@ interface OperationContract {
   readonly output: z.ZodType;
 }
 
+/** Catálogo canónico de operaciones IPC con su clasificación, timeout y esquemas de validación. */
 export const operationContracts = {
   "alerts.list": {
     kind: "query",
@@ -1714,6 +1732,7 @@ export const operationContracts = {
   },
   "desktop.directory.select": {
     kind: "command",
+    // timeoutMs nulo porque la duración depende de interacción humana en el diálogo nativo del sistema operativo.
     timeoutMs: null,
     input: selectDirectoryInputSchema,
     output: selectDirectoryOutputSchema,
@@ -2008,12 +2027,14 @@ export const operationContracts = {
   },
 } as const satisfies Readonly<Record<string, OperationContract>>;
 
+/** Unión literal de identificadores válidos registrados en {@link operationContracts}. */
 export type OperationId = keyof typeof operationContracts;
 
 export const operationIdSchema = z.enum(
   Object.keys(operationContracts) as [OperationId, ...OperationId[]],
 );
 
+/** Canal único de Electron IPC usado por el dispatcher centralizado. */
 export const ipcInvokeChannel = "lobbycontrol:invoke";
 export const invokeMessageSchema = z
   .object({

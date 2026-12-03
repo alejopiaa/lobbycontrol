@@ -21,6 +21,7 @@ function sharePointOrigin(environment: NodeJS.ProcessEnv): string {
   } catch {
     throw new IdentityError("AUTH_CONFIGURATION_INVALID", "LOBBY_SHAREPOINT_ORIGIN no es válida.");
   }
+  // Rechaza credenciales embebidas, rutas o esquemas no cifrados para fijar un origen estricto.
   if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/") {
     throw new IdentityError(
       "AUTH_CONFIGURATION_INVALID",
@@ -42,6 +43,12 @@ function scopes(environment: NodeJS.ProcessEnv, origin: string): readonly string
   return Object.freeze([...new Set(values)]);
 }
 
+/**
+ * Valida y congela la configuración de Microsoft Entra ID y SharePoint desde variables de entorno.
+ *
+ * @param environment - Mapa de variables de entorno del proceso principal.
+ * @returns Configuración inmutable validada con scopes normalizados y puerto loopback opcional.
+ */
 export function parseIdentityConfiguration(environment: NodeJS.ProcessEnv): IdentityConfiguration {
   const clientId = requiredUuid(environment, "LOBBY_ENTRA_CLIENT_ID");
   const tenantId = requiredUuid(environment, "LOBBY_ENTRA_TENANT_ID");
@@ -50,6 +57,7 @@ export function parseIdentityConfiguration(environment: NodeJS.ProcessEnv): Iden
   const preferredPort = portValue === undefined || portValue === "" ? undefined : Number(portValue);
   if (
     preferredPort !== undefined &&
+    // Restringe a puertos no privilegiados para el listener loopback de redirección OAuth.
     (!Number.isInteger(preferredPort) || preferredPort < 1024 || preferredPort > 65_535)
   ) {
     throw new IdentityError(

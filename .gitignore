@@ -1,0 +1,59 @@
+# Dependency directories
+node_modules/
+
+# Environment variables and configs
+.env
+.env.*
+
+# Publisher credentials and private key material must never enter the repository.
+*.key
+*.p8
+*.p12
+*.pfx
+*private*.pem
+*credential*.encrypted.json
+publisher-credential.bin
+
+# Build and packaging directories
+dist/
+build/
+out/
+release/
+!scripts/release/
+!scripts/release/**
+!tests/release/
+!tests/release/**
+
+# Database files (local and temp)
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.tmp*
+data/
+*.bak
+
+# Office and generated data files
+*.xlsx
+*.xls
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Keep test directories tracked even when shared info/exclude ignores tests/.
+!tests/
+!apps/desktop/renderer/src/test/
+!apps/desktop/renderer/src/test/**
+
+# Local documentation (never commit)
+docs/

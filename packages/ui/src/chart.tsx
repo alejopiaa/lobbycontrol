@@ -1,0 +1,230 @@
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { cn } from "./utils.js";
+
+export interface ChartDatum {
+  readonly label: string;
+  readonly value: number;
+}
+
+export interface AccessibleBarChartProps {
+  readonly data: readonly ChartDatum[];
+  readonly title: string;
+  readonly summary: string;
+  readonly className?: string | undefined;
+  readonly fillVar?: string | undefined;
+  readonly orientation?: "vertical" | "horizontal" | undefined;
+}
+
+export interface ChartSeriesDef {
+  readonly key: string;
+  readonly label: string;
+  readonly fillVar: string;
+}
+
+export interface AccessibleGroupedBarChartProps {
+  readonly data: ReadonlyArray<Readonly<Record<string, string | number>>>;
+  readonly categoryKey: string;
+  readonly series: ReadonlyArray<ChartSeriesDef>;
+  readonly title: string;
+  readonly summary: string;
+  readonly className?: string | undefined;
+}
+
+export function AccessibleBarChart({
+  className,
+  data,
+  fillVar = "var(--chart-1)",
+  orientation = "vertical",
+  summary,
+  title,
+}: AccessibleBarChartProps) {
+  const isHorizontal = orientation === "horizontal";
+
+  return (
+    <figure
+      className={cn(
+        "min-w-0 overflow-hidden rounded-lg border border-border bg-surface p-4",
+        className,
+      )}
+    >
+      <figcaption className="mb-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">{title}</h3>
+        <p className="text-xs text-muted-foreground">{summary}</p>
+      </figcaption>
+      <div aria-hidden="true" className="h-60 w-full min-w-0">
+        <ResponsiveContainer
+          height="100%"
+          initialDimension={{ width: 640, height: 240 }}
+          minHeight={200}
+          minWidth={0}
+          width="100%"
+        >
+          <BarChart
+            data={[...data]}
+            layout={isHorizontal ? "vertical" : "horizontal"}
+            margin={isHorizontal ? { left: 8, right: 16 } : { left: 0, right: 0 }}
+          >
+            <CartesianGrid
+              horizontal={!isHorizontal}
+              stroke="var(--border)"
+              strokeDasharray="3 3"
+              vertical={isHorizontal}
+            />
+            {isHorizontal ? (
+              <>
+                <XAxis
+                  allowDecimals={false}
+                  fontSize={11}
+                  stroke="var(--muted-foreground)"
+                  tickLine={false}
+                  type="number"
+                />
+                <YAxis
+                  dataKey="label"
+                  fontSize={11}
+                  interval={0}
+                  stroke="var(--muted-foreground)"
+                  tickLine={false}
+                  type="category"
+                  width={190}
+                />
+              </>
+            ) : (
+              <>
+                <XAxis
+                  dataKey="label"
+                  fontSize={11}
+                  interval={0}
+                  stroke="var(--muted-foreground)"
+                  tickLine={false}
+                />
+                <YAxis
+                  allowDecimals={false}
+                  fontSize={11}
+                  stroke="var(--muted-foreground)"
+                  tickLine={false}
+                />
+              </>
+            )}
+            <Tooltip cursor={{ fill: "var(--muted)" }} />
+            <Bar
+              dataKey="value"
+              fill={fillVar}
+              radius={isHorizontal ? [0, 4, 4, 0] : [4, 4, 0, 0]}
+            />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <table className="sr-only">
+        <caption>{title}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Categoría</th>
+            <th scope="col">Valor</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((item) => (
+            <tr key={item.label}>
+              <th scope="row">{item.label}</th>
+              <td>{item.value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </figure>
+  );
+}
+
+export function AccessibleGroupedBarChart({
+  categoryKey,
+  className,
+  data,
+  series,
+  summary,
+  title,
+}: AccessibleGroupedBarChartProps) {
+  return (
+    <figure
+      className={cn(
+        "min-w-0 overflow-hidden rounded-lg border border-border bg-surface p-4",
+        className,
+      )}
+    >
+      <figcaption className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">{title}</h3>
+          <p className="text-xs text-muted-foreground">{summary}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground">
+          {series.map((item) => (
+            <span className="inline-flex items-center gap-1.5" key={item.key}>
+              <svg aria-hidden="true" className="size-2 shrink-0" viewBox="0 0 8 8">
+                <circle cx="4" cy="4" fill={item.fillVar} r="4" />
+              </svg>
+              <span>{item.label}</span>
+            </span>
+          ))}
+        </div>
+      </figcaption>
+      <div aria-hidden="true" className="h-60 w-full min-w-0">
+        <ResponsiveContainer
+          height="100%"
+          initialDimension={{ width: 640, height: 240 }}
+          minHeight={200}
+          minWidth={0}
+          width="100%"
+        >
+          <BarChart data={data.map((row) => ({ ...row }))}>
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
+            <XAxis
+              dataKey={categoryKey}
+              fontSize={11}
+              stroke="var(--muted-foreground)"
+              tickLine={false}
+            />
+            <YAxis
+              allowDecimals={false}
+              fontSize={11}
+              stroke="var(--muted-foreground)"
+              tickLine={false}
+            />
+            <Tooltip cursor={{ fill: "var(--muted)" }} />
+            {series.map((item) => (
+              <Bar
+                dataKey={item.key}
+                fill={item.fillVar}
+                key={item.key}
+                name={item.label}
+                radius={[4, 4, 0, 0]}
+              />
+            ))}
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <table className="sr-only">
+        <caption>{title}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Categoría</th>
+            {series.map((item) => (
+              <th key={item.key} scope="col">
+                {item.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((row, rowIndex) => (
+            <tr key={`${String(row[categoryKey] ?? "")}-${rowIndex}`}>
+              <th scope="row">{String(row[categoryKey] ?? "")}</th>
+              {series.map((item) => (
+                <td key={item.key}>{String(row[item.key] ?? 0)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </figure>
+  );
+}

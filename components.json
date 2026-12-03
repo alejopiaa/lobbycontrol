@@ -1,0 +1,21 @@
+{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "new-york",
+  "rsc": false,
+  "tsx": true,
+  "tailwind": {
+    "config": "",
+    "css": "apps/desktop/renderer/src/styles.css",
+    "baseColor": "slate",
+    "cssVariables": true,
+    "prefix": ""
+  },
+  "iconLibrary": "lucide",
+  "aliases": {
+    "components": "@lobbycontrol/ui",
+    "utils": "@lobbycontrol/ui",
+    "ui": "@lobbycontrol/ui",
+    "lib": "@lobbycontrol/ui",
+    "hooks": "@lobbycontrol/ui"
+  }
+}

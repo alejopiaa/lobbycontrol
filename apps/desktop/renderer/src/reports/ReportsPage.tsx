@@ -36,10 +36,15 @@ import { Download, FileSpreadsheet, FileStack, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "../session/SessionContext";
 import { CopyableFolio } from "../shared/CopyableFolio";
-import { collectFilteredRows, describeActiveFilterTokens } from "../shared/export-helpers";
+import {
+  PDF_MAX_EXPORT_ROWS,
+  collectFilteredRows,
+  describeActiveFilterTokens,
+} from "../shared/export-helpers";
 import { useExportModal } from "../shared/ExportConfirmationModal";
 import {
   formatShortDate,
+  formatShortDateTime,
   hasValidDateValue,
   resolveSolicitudCompliance,
   resolveStatusTone,
@@ -87,6 +92,41 @@ const REPORT_STATUS_CHOICES = [
 ] as const;
 
 type ReportStatusChoice = (typeof REPORT_STATUS_CHOICES)[number]["id"];
+
+const REPORTS_STATUSES_STORAGE_KEY = "lobbycontrol:filters:reports-statuses";
+const VALID_REPORT_STATUS_SET = new Set<string>(REPORT_STATUS_CHOICES.map((choice) => choice.id));
+
+function readStoredReportStatuses(): ReadonlyArray<ReportStatusChoice> {
+  if (typeof window === "undefined" || !window.sessionStorage) return [];
+  try {
+    const raw = window.sessionStorage.getItem(REPORTS_STATUSES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<ReportStatusChoice>();
+    for (const candidate of parsed) {
+      if (typeof candidate === "string" && VALID_REPORT_STATUS_SET.has(candidate)) {
+        seen.add(candidate as ReportStatusChoice);
+      }
+    }
+    return [...seen];
+  } catch {
+    return [];
+  }
+}
+
+function persistReportStatuses(statuses: ReadonlyArray<ReportStatusChoice>): void {
+  if (typeof window === "undefined" || !window.sessionStorage) return;
+  try {
+    if (statuses.length === 0) {
+      window.sessionStorage.removeItem(REPORTS_STATUSES_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(REPORTS_STATUSES_STORAGE_KEY, JSON.stringify(statuses));
+    }
+  } catch {
+    // Ignora restricciones de almacenamiento de sesión.
+  }
+}
 
 type ReportRow = SolicitudListItem & { readonly rowNumber: number };
 
@@ -181,13 +221,16 @@ export function ReportsPage({
   const { page, pageSize, resetPage, setPage } = usePagination(10);
   const { clearAll, filters, patchFilters } = useQueryFilters<ReportsFilterState>({
     initialFilters: EMPTY_REPORTS_FILTERS,
+    storageKey: "reports",
     onFiltersResetPage: resetPage,
   });
 
-  const [selectedStatuses, setSelectedStatuses] = useState<ReadonlyArray<ReportStatusChoice>>([]);
+  const [selectedStatuses, setSelectedStatuses] =
+    useState<ReadonlyArray<ReportStatusChoice>>(readStoredReportStatuses);
   const [result, setResult] = useState<SolicitudListPage | null>(null);
   const [sequence, setSequence] = useState<ReportSequence | null>(null);
   const [sequenceOpen, setSequenceOpen] = useState(false);
+  const [sequenceSaving, setSequenceSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApplicationError | null>(null);
   const { exporting, exportModal, openExport } = useExportModal();
@@ -355,14 +398,17 @@ export function ReportsPage({
 
   const toggleStatus = (choice: ReportStatusChoice) => {
     resetPage();
-    setSelectedStatuses((prev) =>
-      prev.includes(choice) ? prev.filter((item) => item !== choice) : [...prev, choice],
-    );
+    const next = selectedStatuses.includes(choice)
+      ? selectedStatuses.filter((item) => item !== choice)
+      : [...selectedStatuses, choice];
+    setSelectedStatuses(next);
+    persistReportStatuses(next);
   };
 
   const handleClearAll = () => {
     clearAll();
     setSelectedStatuses([]);
+    persistReportStatuses([]);
     resetPage();
   };
 
@@ -382,6 +428,7 @@ export function ReportsPage({
     selection: { readonly scope: "page" | "custom" | "all"; readonly maxRows: number },
     updateProgress: (percent: number, stageLabel: string) => void,
     progressMaxPercent: number,
+    signal?: AbortSignal,
   ): Promise<readonly SolicitudListItem[]> => {
     if (selection.scope === "page") return currentResult.items;
     const basePercent = 20;
@@ -391,6 +438,7 @@ export function ReportsPage({
       currentPage: page,
       total: currentResult.total,
       maxRows: selection.maxRows,
+      signal,
       onProgress: (loaded, total) => {
         const ratio = total > 0 ? Math.min(1, loaded / total) : 1;
         updateProgress(
@@ -427,7 +475,7 @@ export function ReportsPage({
       defaultFileName: "Carpeta seleccionada (1 PDF por Sujeto Pasivo)",
       allowScopeSelection: false,
       allowCancelRunning: true,
-      maxRows: 100_000,
+      maxRows: PDF_MAX_EXPORT_ROWS,
       summaryNote:
         "Genera 1 archivo PDF por cada Sujeto Pasivo y Cargo en la carpeta elegida, asignando 1 folio RAP por archivo.",
       onRevealArtifact: (artifactId) => solicitudesService.revealArtifact(artifactId),
@@ -445,6 +493,7 @@ export function ReportsPage({
             selection,
             updateProgress,
             35,
+            signal,
           );
           if (signal.aborted) {
             return { fileName: "", artifactId: null, exportedCount: 0, cancelled: true };
@@ -560,11 +609,11 @@ export function ReportsPage({
       activeFiltersSummary: activeSummary,
       defaultFileName: defaultName,
       allowScopeSelection: false,
-      maxRows: 100_000,
+      maxRows: PDF_MAX_EXPORT_ROWS,
       summaryNote:
         "Resume el criterio filtrado en formato vertical por Sujeto Pasivo y Cargo, con desglose por estado y cumplimiento. No consume folios RAP.",
       onRevealArtifact: (artifactId) => solicitudesService.revealArtifact(artifactId),
-      execute: async ({ selection, updateProgress }) => {
+      execute: async ({ selection, signal, updateProgress }) => {
         updateProgress(10, "Seleccionando ubicación de guardado...");
         const target = await solicitudesService.selectSaveTarget({
           purpose: "pdf-report",
@@ -574,29 +623,38 @@ export function ReportsPage({
           return { fileName: defaultName, artifactId: null, exportedCount: 0, cancelled: true };
         }
 
-        const exportedItems = await collectExportItems(
-          currentResult,
-          selection,
-          updateProgress,
-          70,
-        );
-        const consolidated = groupAndAggregateReportRows(exportedItems, isRowPendingPublication);
-        updateProgress(85, `Generando Consolidado PDF (${consolidated.groups.length} grupos)...`);
-        const generated = await solicitudesService.generatePdf({
-          targetMode: "single-file",
-          grantId: target.grantId,
-          documentModel: buildConsolidatedPdfDocumentModel({
-            consolidated,
-            activeFiltersSummary: activeSummary,
-            generatedAt: formatLocalIsoDate(),
-          }),
-        });
-        return {
-          fileName: target.fileName ?? defaultName,
-          artifactId: generated.artifactId,
-          exportedCount: exportedItems.length,
-          summaryDetail: `Se consolidaron ${consolidated.groups.length} sujetos pasivos / cargos (${exportedItems.length} solicitudes).`,
-        };
+        const grantId = target.grantId;
+        try {
+          const exportedItems = await collectExportItems(
+            currentResult,
+            selection,
+            updateProgress,
+            70,
+            signal,
+          );
+          if (signal.aborted) {
+            return { fileName: defaultName, artifactId: null, exportedCount: 0, cancelled: true };
+          }
+          const consolidated = groupAndAggregateReportRows(exportedItems, isRowPendingPublication);
+          updateProgress(85, `Generando Consolidado PDF (${consolidated.groups.length} grupos)...`);
+          const generated = await solicitudesService.generatePdf({
+            targetMode: "single-file",
+            grantId,
+            documentModel: buildConsolidatedPdfDocumentModel({
+              consolidated,
+              activeFiltersSummary: activeSummary,
+              generatedAt: formatLocalIsoDate(),
+            }),
+          });
+          return {
+            fileName: target.fileName ?? defaultName,
+            artifactId: generated.artifactId,
+            exportedCount: exportedItems.length,
+            summaryDetail: `Se consolidaron ${consolidated.groups.length} sujetos pasivos / cargos (${exportedItems.length} solicitudes).`,
+          };
+        } finally {
+          await solicitudesService.releaseFileGrant(grantId).catch(() => undefined);
+        }
       },
     });
   };
@@ -620,7 +678,7 @@ export function ReportsPage({
       summaryNote:
         "Genera una planilla Excel con la hoja Consolidado agrupada por Sujeto Pasivo, Cargo, estados y cumplimiento. No consume folios RAP.",
       onRevealArtifact: (artifactId) => solicitudesService.revealArtifact(artifactId),
-      execute: async ({ selection, updateProgress }) => {
+      execute: async ({ selection, signal, updateProgress }) => {
         updateProgress(10, "Seleccionando ubicación de guardado...");
         const target = await solicitudesService.selectSaveTarget({
           purpose: "excel-report",
@@ -630,26 +688,38 @@ export function ReportsPage({
           return { fileName: defaultName, artifactId: null, exportedCount: 0, cancelled: true };
         }
 
-        const exportedItems = await collectExportItems(
-          currentResult,
-          selection,
-          updateProgress,
-          70,
-        );
-        const consolidated = groupAndAggregateReportRows(exportedItems, isRowPendingPublication);
-        const rows = buildConsolidatedExcelRows(consolidated);
-        updateProgress(85, `Generando Consolidado Excel (${consolidated.groups.length} grupos)...`);
-        const generated = await solicitudesService.generateExcel({
-          grantId: target.grantId,
-          sheetName: "Consolidado",
-          rows: [...rows],
-        });
-        return {
-          fileName: target.fileName ?? defaultName,
-          artifactId: generated.artifactId,
-          exportedCount: exportedItems.length,
-          summaryDetail: `Se consolidaron ${consolidated.groups.length} sujetos pasivos / cargos (${exportedItems.length} solicitudes) en la hoja Consolidado.`,
-        };
+        const grantId = target.grantId;
+        try {
+          const exportedItems = await collectExportItems(
+            currentResult,
+            selection,
+            updateProgress,
+            70,
+            signal,
+          );
+          if (signal.aborted) {
+            return { fileName: defaultName, artifactId: null, exportedCount: 0, cancelled: true };
+          }
+          const consolidated = groupAndAggregateReportRows(exportedItems, isRowPendingPublication);
+          const rows = buildConsolidatedExcelRows(consolidated);
+          updateProgress(
+            85,
+            `Generando Consolidado Excel (${consolidated.groups.length} grupos)...`,
+          );
+          const generated = await solicitudesService.generateExcel({
+            grantId,
+            sheetName: "Consolidado",
+            rows: [...rows],
+          });
+          return {
+            fileName: target.fileName ?? defaultName,
+            artifactId: generated.artifactId,
+            exportedCount: exportedItems.length,
+            summaryDetail: `Se consolidaron ${consolidated.groups.length} sujetos pasivos / cargos (${exportedItems.length} solicitudes) en la hoja Consolidado.`,
+          };
+        } finally {
+          await solicitudesService.releaseFileGrant(grantId).catch(() => undefined);
+        }
       },
     });
   };
@@ -716,20 +786,21 @@ export function ReportsPage({
         id: "index",
         header: "#",
         mono: true,
+        widthClass: "w-10",
         renderCell: (row) => <span className="text-muted-foreground">{row.rowNumber}</span>,
       },
       {
         id: "folio",
         header: "Folio",
         mono: true,
-        widthClass: "w-36",
+        widthClass: "w-32",
         renderCell: (row) => <CopyableFolio folio={row.folio ?? row.lobbyId ?? row.id} />,
       },
       {
         id: "sujetoPasivo",
         header: "Sujeto Pasivo / Cargo",
         renderCell: (row) => (
-          <div className="max-w-52">
+          <div className="min-w-0">
             <div className="truncate font-medium text-foreground">{row.sujetoPasivo ?? "—"}</div>
             <div className="truncate text-muted-foreground">
               {row.cleanPosition ?? row.position ?? "—"}
@@ -741,12 +812,18 @@ export function ReportsPage({
         id: "entryDeadline",
         header: "Ingreso / Plazo Resp.",
         mono: true,
+        widthClass: "w-36",
         renderCell: (row) => (
           <div>
-            <div>{formatShortDate(row.entryDate)}</div>
-            <div className="text-muted-foreground">
-              {row.responseDeadline ? `Lím. ${formatShortDate(row.responseDeadline)}` : "—"}
+            <div className="truncate">{formatShortDate(row.entryDate)}</div>
+            <div className="truncate text-muted-foreground">
+              {row.responseDeadline ? `DDL ${formatShortDate(row.responseDeadline)}` : "—"}
             </div>
+            {row.responseDate ? (
+              <div className="truncate text-muted-foreground">
+                Resp. {formatShortDate(row.responseDate)}
+              </div>
+            ) : null}
           </div>
         ),
       },
@@ -754,10 +831,11 @@ export function ReportsPage({
         id: "schedulePub",
         header: "Agenda / Plazo Pub.",
         mono: true,
+        widthClass: "w-36",
         renderCell: (row) => (
           <div>
-            <div>{formatShortDate(row.scheduledDate)}</div>
-            <div className="text-muted-foreground">
+            <div className="truncate">{formatShortDateTime(row.scheduledDate)}</div>
+            <div className="truncate text-muted-foreground">
               {row.publicationDeadline ? `Pub. ${formatShortDate(row.publicationDeadline)}` : "—"}
             </div>
           </div>
@@ -766,11 +844,12 @@ export function ReportsPage({
       {
         id: "status",
         header: "Estado",
+        widthClass: "w-32",
         renderCell: (row) => (
           <div className="space-y-1">
             <StatusIndicator label={row.status ?? "—"} tone={resolveStatusTone(row.status)} />
             {isRowPendingPublication(row) ? (
-              <div className="text-muted-foreground">Pendiente de publicación</div>
+              <div className="truncate text-muted-foreground">Pendiente de publicación</div>
             ) : null}
           </div>
         ),
@@ -778,12 +857,13 @@ export function ReportsPage({
       {
         id: "compliance",
         header: "Plazo / Retraso",
+        widthClass: "w-32",
         renderCell: (row) => {
           const plazo = resolveReportRowCompliance(row, isRowPendingPublication(row));
           return (
             <div className="space-y-1" title={plazo.tooltip}>
               <StatusIndicator label={plazo.code} tone={plazo.tone} />
-              <div className="font-mono text-muted-foreground">{plazo.detail}</div>
+              <div className="truncate font-mono text-muted-foreground">{plazo.detail}</div>
             </div>
           );
         },
@@ -794,6 +874,8 @@ export function ReportsPage({
 
   const applySequenceValue = useCallback(
     async (nextValue: number) => {
+      if (sequenceSaving) return;
+      setSequenceSaving(true);
       try {
         const updated = await alertsService.setSequence({ value: nextValue });
         setSequence({ current: updated.current, formattedNext: updated.formattedNext });
@@ -806,9 +888,11 @@ export function ReportsPage({
         );
       } catch (caught) {
         notify.error(failure(caught).message);
+      } finally {
+        setSequenceSaving(false);
       }
     },
-    [alertsService, setForm],
+    [alertsService, sequenceSaving, setForm],
   );
 
   const handleSetSubmit = setForm.handleSubmit(async (values) => {
@@ -1003,11 +1087,11 @@ export function ReportsPage({
                 />
               </Field>
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" type="submit">
-                  Actualizar correlativo
+                <Button disabled={sequenceSaving} size="sm" type="submit">
+                  {sequenceSaving ? "Guardando..." : "Actualizar correlativo"}
                 </Button>
                 <Button
-                  disabled={sequence?.current === 1}
+                  disabled={sequenceSaving || sequence?.current === 1}
                   onClick={handleResetSequence}
                   size="sm"
                   type="button"

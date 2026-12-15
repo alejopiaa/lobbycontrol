@@ -44,6 +44,7 @@ const initialAlerts: AlertsListResult = {
   summary: {
     total: 2,
     pending: 1,
+    snoozed: 0,
     read: 1,
     solicitud: 1,
     publicacion: 0,
@@ -63,25 +64,41 @@ describe("alertas estatutarias", () => {
     const gateway: AlertsGateway = {
       list: async () => ok(currentAlerts),
       manage: async (input) => {
-        const updatedItems = currentAlerts.items
-          .map((item) => {
-            const match = input.items.find(
-              (target) => target.type === item.type && target.requestId === item.id,
-            );
-            if (!match) return item;
-            if (match.state === "borrada") return null;
+        const updatedItems = currentAlerts.items.map((item) => {
+          const match = input.items.find(
+            (target) => target.type === item.type && target.requestId === item.id,
+          );
+          if (!match) return item;
+          if (match.state === "pospuesta") {
             return {
               ...item,
-              managedState: match.state === "leida" ? ("leida" as const) : null,
+              managedState: "pospuesta" as const,
+              snoozedUntil: match.snoozedUntil ?? null,
             };
-          })
-          .filter((item): item is NonNullable<typeof item> => item !== null);
+          }
+          if (match.state === "leida") {
+            return {
+              ...item,
+              managedState: "leida" as const,
+              snoozedUntil: null,
+            };
+          }
+          return {
+            ...item,
+            managedState: null,
+            snoozedUntil: null,
+          };
+        });
         const readCount = updatedItems.filter((item) => item.managedState === "leida").length;
+        const snoozedCount = updatedItems.filter(
+          (item) => item.managedState === "pospuesta",
+        ).length;
         currentAlerts = {
           items: updatedItems,
           summary: {
             total: updatedItems.length,
-            pending: updatedItems.length - readCount,
+            pending: updatedItems.length - readCount - snoozedCount,
+            snoozed: snoozedCount,
             read: readCount,
             solicitud: updatedItems.filter((item) => item.type === "solicitud").length,
             publicacion: updatedItems.filter((item) => item.type === "publicacion").length,
@@ -146,15 +163,27 @@ describe("alertas estatutarias", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("AU0022-101")).toBeVisible();
-    expect(screen.getByText(/Revisión técnica de proyecto de alumbrado público/i)).toBeVisible();
+    const firstRowFolio = await screen.findByText("AU0022-101");
+    expect(firstRowFolio).toBeVisible();
+    await user.click(firstRowFolio.closest("tr")!);
+    expect(
+      await screen.findByText(/Revisión técnica de proyecto de alumbrado público/i),
+    ).toBeVisible();
     await user.type(screen.getByPlaceholderText("Folio o Sujeto Pasivo..."), "AU0022");
     expect(screen.getByText("AU0022-101")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Marcar atendida AU0022-101" }));
-    await user.click(screen.getByRole("tab", { name: /Historial/i }));
+    await user.click(screen.getByRole("button", { name: "Marcar leída AU0022-101" }));
+    await user.click(screen.getByRole("tab", { name: /Leídas/i }));
     expect(await screen.findByText("AU0022-102")).toBeVisible();
     expect(screen.getByPlaceholderText("Folio o Sujeto Pasivo...")).toHaveValue("AU0022");
+
+    await user.click(screen.getByRole("button", { name: "Reactivar AU0022-101" }));
+    await user.click(screen.getByRole("tab", { name: /Activas/i }));
+    expect(await screen.findByText("AU0022-101")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Posponer AU0022-101" }));
+    await user.click(await screen.findByRole("button", { name: /En 3 días/i }));
+    await user.click(screen.getByRole("tab", { name: /Pospuestas/i }));
+    expect(await screen.findByText("AU0022-101")).toBeVisible();
 
     expect(
       (await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations,

@@ -125,8 +125,9 @@ export function formatShortDateTime(value: string | null | undefined): string {
  */
 export function formatTimeLabel(value: string | null | undefined): string {
   if (!value) return "—";
-  const timeMatch = /(\d{2}:\d{2})/.exec(value.trim());
-  return timeMatch?.[1] ?? value.trim();
+  const timeMatch = /(?:^|[\sT])(\d{1,2}):(\d{2})/.exec(value.trim());
+  if (!timeMatch) return "—";
+  return `${timeMatch[1]!.padStart(2, "0")}:${timeMatch[2]}`;
 }
 
 /**
@@ -155,6 +156,58 @@ export function computeHareNiemeyerPercentages(counts: ReadonlyArray<number>): n
   }
 
   return exact.map((item) => item.floorVal);
+}
+
+/**
+ * Formatea una proporción en porcentaje conservando al menos dos decimales cuando no es exacta.
+ *
+ * @param count - Cantidad parcial evaluada.
+ * @param total - Total base de comparación.
+ * @returns Porcentaje formateado con sufijo `%` (entero si es exacto o decimal con coma).
+ */
+export function formatPercentage(count: number, total: number): string {
+  if (!Number.isFinite(count) || !Number.isFinite(total) || total <= 0 || count <= 0) {
+    return "0%";
+  }
+  const raw = (count * 100) / total;
+  if (
+    (Number.isInteger(count) && Number.isInteger(total) && (count * 100) % total === 0) ||
+    Number.isInteger(raw)
+  ) {
+    return `${Math.round(raw)}%`;
+  }
+
+  let fractionDigits = 2;
+  if (count > 0 && Math.round(raw * 100) === 0) {
+    fractionDigits = Math.min(4, Math.max(2, Math.ceil(-Math.log10(raw))));
+  } else if (count < total && Math.round(raw * 100) === 10000) {
+    fractionDigits = Math.min(4, Math.max(2, Math.ceil(-Math.log10(100 - raw))));
+  }
+
+  const formatted = new Intl.NumberFormat("es-CL", {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  }).format(raw);
+  return `${formatted}%`;
+}
+
+const COMMON_FOLIO_PREFIX_PATTERN = /^MU163AW/i;
+
+/**
+ * Formatea un folio para visualización en listados removiendo el prefijo común `MU163AW`.
+ *
+ * @param folio - Folio original del registro.
+ * @param fallback - Texto mostrado cuando no existe un folio válido.
+ * @returns Código compacto cuando inicia con `MU163AW`, o el valor limpio completo en caso contrario.
+ */
+export function formatDisplayFolio(
+  folio: string | null | undefined,
+  fallback = "Sin folio",
+): string {
+  const clean = folio?.trim() ?? "";
+  if (!clean) return fallback;
+  const withoutPrefix = clean.replace(COMMON_FOLIO_PREFIX_PATTERN, "").trim();
+  return withoutPrefix.length > 0 ? withoutPrefix : clean;
 }
 
 /** Códigos estandarizados de cumplimiento temporal de solicitudes y publicaciones. */
@@ -197,12 +250,33 @@ export function formatCompactShortDate(value: string | null | undefined): string
   return trimmed;
 }
 
-function getLocalTodayIso(): string {
-  const now = new Date();
-  const year = String(now.getFullYear());
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
+/**
+ * Convierte una instancia `Date` en fecha ISO local (`YYYY-MM-DD`) sin desfase horario UTC.
+ *
+ * @param date - Fecha a formatear (por defecto la fecha local actual).
+ * @returns Fecha local en formato `YYYY-MM-DD`.
+ */
+export function formatLocalIsoDate(date: Date = new Date()): string {
+  const year = String(date.getFullYear());
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+/**
+ * Convierte una instancia `Date` en fecha y hora local `YYYY-MM-DD HH:mm`.
+ *
+ * @param date - Fecha a formatear (por defecto la hora local actual).
+ * @returns Marca temporal local sin zona horaria.
+ */
+export function formatLocalDateTime(date: Date = new Date()): string {
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${formatLocalIsoDate(date)} ${hours}:${minutes}`;
+}
+
+function getLocalTodayIso(): string {
+  return formatLocalIsoDate();
 }
 
 function formatBusinessDeltaLabel(days: number): string {
@@ -249,12 +323,26 @@ export function resolveSolicitudCompliance(
     upperCompliance.includes("FUERA") ||
     upperCompliance.includes("VENCID");
   const mode = options?.mode ?? "solicitudes";
-  const deadline =
-    mode === "por-publicar"
-      ? (normalizeOptionalDate(input.publicationDeadline) ??
-        normalizeOptionalDate(input.responseDeadline))
-      : normalizeOptionalDate(input.responseDeadline);
   const todayIso = options?.todayIso ?? getLocalTodayIso();
+
+  if (mode === "por-publicar") {
+    // El plazo de publicación se evalúa estrictamente contra `publicationDeadline`, independiente del cumplimiento previo de respuesta.
+    const pubDeadline = normalizeOptionalDate(input.publicationDeadline);
+    const diffDays = pubDeadline ? diffIsoChileanBusinessDays(todayIso, pubDeadline) : null;
+    const isOverdue = diffDays !== null && diffDays < 0;
+    const code: SolicitudComplianceCode = isOverdue ? "FDP" : "DDP";
+    const tone: SemanticTone = isOverdue ? "danger" : "success";
+    const datePart = pubDeadline ? formatCompactShortDate(pubDeadline) : null;
+    const deltaPart = diffDays !== null ? formatBusinessDeltaLabel(diffDays) : null;
+    const detail =
+      datePart && deltaPart
+        ? `${datePart} ${deltaPart}`
+        : (datePart ?? deltaPart ?? (isOverdue ? "Fuera de plazo" : "Dentro de plazo"));
+    const tooltip = describeBusinessDaysTooltip("Publicación pendiente", pubDeadline, diffDays);
+    return { code, detail, tooltip, tone };
+  }
+
+  const deadline = normalizeOptionalDate(input.responseDeadline);
 
   if (isIngresada) {
     const diffDays = deadline ? diffIsoChileanBusinessDays(todayIso, deadline) : null;
@@ -268,21 +356,6 @@ export function resolveSolicitudCompliance(
         ? `${datePart} ${deltaPart}`
         : (datePart ?? deltaPart ?? (isOverdue ? "Fuera de plazo" : "Dentro de plazo"));
     const tooltip = describeBusinessDaysTooltip("Solicitud pendiente", deadline, diffDays);
-    return { code, detail, tooltip, tone };
-  }
-
-  if (mode === "por-publicar") {
-    const diffDays = deadline ? diffIsoChileanBusinessDays(todayIso, deadline) : null;
-    const isLate = hasLateComplianceFlag || (diffDays !== null && diffDays < 0);
-    const code: SolicitudComplianceCode = isLate ? "RFP" : "RDP";
-    const tone: SemanticTone = isLate ? "warning" : "success";
-    const datePart = deadline ? formatCompactShortDate(deadline) : null;
-    const deltaPart = diffDays !== null ? formatBusinessDeltaLabel(diffDays) : null;
-    const detail =
-      datePart && deltaPart
-        ? `${datePart} ${deltaPart}`
-        : (datePart ?? deltaPart ?? (isLate ? "Fuera de plazo" : "Dentro de plazo"));
-    const tooltip = describeBusinessDaysTooltip("Publicación pendiente", deadline, diffDays);
     return { code, detail, tooltip, tone };
   }
 

@@ -1,8 +1,12 @@
 import type { PublicadaListItem } from "@lobbycontrol/contracts";
 import { Button, StatusIndicator, UniversalInspectorLayout } from "@lobbycontrol/ui";
-import { ExternalLink } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import type { RefObject } from "react";
 import { CopyableFolio } from "../shared/CopyableFolio";
+import {
+  openExternalPlatformRecord,
+  resolveExternalPlatformRecordId,
+} from "../shared/external-platform-link";
 import { MateriaDetailBlock } from "../shared/MateriaDetailBlock";
 import {
   formatShortDate,
@@ -48,9 +52,9 @@ export function PublicadaDetailModal({
   returnFocusRef,
   selected,
 }: PublicadaDetailModalProps) {
-  const canOpenOrigin = Boolean(
-    selected && onOpenSolicitudFolio && (selected.folio || selected.solicitudLobbyId),
-  );
+  const originQuery = selected?.folio?.trim() || selected?.solicitudLobbyId?.trim() || "";
+  const canOpenOrigin = Boolean(selected && onOpenSolicitudFolio && originQuery);
+  const externalId = resolveExternalPlatformRecordId(selected?.lobbyId);
 
   return (
     <UniversalInspectorLayout
@@ -60,20 +64,35 @@ export function PublicadaDetailModal({
           : "Detalle de audiencia publicada"
       }
       footer={
-        canOpenOrigin && selected ? (
-          <Button
-            onClick={() => {
-              // Cierra el modal antes de cambiar de pestaña/ruta para evitar superposiciones de foco.
-              const folio = selected.folio ?? "";
-              onClose();
-              onOpenSolicitudFolio?.(folio);
-            }}
-            size="sm"
-            variant="secondary"
-          >
-            <ExternalLink aria-hidden="true" className="mr-1.5 size-3.5" />
-            Ver solicitud origen
-          </Button>
+        externalId || (canOpenOrigin && selected) ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {externalId ? (
+              <Button
+                onClick={() => {
+                  void openExternalPlatformRecord("publicada", externalId);
+                }}
+                size="sm"
+                variant="secondary"
+              >
+                <ExternalLink aria-hidden="true" className="mr-1.5 size-3.5" />
+                Ver en PLDL
+              </Button>
+            ) : null}
+            {canOpenOrigin && selected ? (
+              <Button
+                onClick={() => {
+                  // Cierra el modal antes de cambiar de pestaña/ruta para evitar superposiciones de foco.
+                  onClose();
+                  onOpenSolicitudFolio?.(originQuery);
+                }}
+                size="sm"
+                variant="ghost"
+              >
+                <ArrowLeft aria-hidden="true" className="mr-1.5 size-3.5" />
+                Ver solicitud origen
+              </Button>
+            ) : null}
+          </div>
         ) : undefined
       }
       hasNext={hasNext}

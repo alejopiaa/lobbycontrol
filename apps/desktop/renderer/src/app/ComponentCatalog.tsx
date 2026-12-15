@@ -76,7 +76,7 @@ export function ComponentCatalog() {
   const [date, setDate] = useState<Date>();
   const [page, setPage] = useState(1);
   return (
-    <main className="mx-auto grid max-w-6xl gap-10 px-6 py-10" id="contenido-principal">
+    <div className="mx-auto grid max-w-6xl gap-10 px-6 py-10" id="contenido-principal">
       <header className="grid gap-2">
         <Badge variant="info">Catálogo interno</Badge>
         <h1 className="text-3xl font-semibold tracking-tight">Componentes del sistema visual</h1>
@@ -205,6 +205,6 @@ export function ComponentCatalog() {
           title="Ocurrió un error"
         />
       </section>
-    </main>
+    </div>
   );
 }

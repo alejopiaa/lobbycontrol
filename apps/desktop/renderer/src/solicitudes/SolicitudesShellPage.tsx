@@ -18,6 +18,8 @@ import { EMPTY_SOLICITUDES_FILTERS, type SolicitudesFilterState } from "./solici
 
 type SolicitudesTab = "solicitudes" | "por-publicar" | "publicadas" | "tablero";
 
+const EMPTY_DEEP_LINK = "||||";
+
 function defaultSolicitudesService(): SolicitudesApplicationService {
   const gateway: SolicitudesGateway = {
     ...window.lobbyControl.solicitudes,
@@ -78,7 +80,16 @@ export function SolicitudesShellPage({
   const initialTab = parseTabParam(searchParams.get("tab"), defaultTab);
   const urlTabParam = searchParams.get("tab");
   const urlFolioParam = searchParams.get("folio") ?? "";
+  const urlSujetoPasivoParam = searchParams.get("sujetoPasivo") ?? "";
   const urlStatusParam = searchParams.get("status") ?? "";
+  const urlValidityParam = searchParams.get("validity") ?? "";
+  const urlComplianceParam = searchParams.get("compliance") ?? "";
+  const normalizedUrlValidity =
+    urlValidityParam === "vigentes" || urlValidityParam === "no_vigentes" ? urlValidityParam : "";
+  const normalizedUrlCompliance =
+    urlComplianceParam === "en plazo" || urlComplianceParam === "fuera de plazo"
+      ? urlComplianceParam
+      : "";
 
   const [activeTab, setActiveTab] = useState<SolicitudesTab>(initialTab);
   const activeTabRef = useRef<SolicitudesTab>(initialTab);
@@ -100,64 +111,123 @@ export function SolicitudesShellPage({
     setPages({ solicitudes: 1, "por-publicar": 1, publicadas: 1, tablero: 1 });
   }, []);
 
-  const [initialSeed] = useState<Partial<SolicitudesFilterState>>(() => ({
-    ...(urlFolioParam ? { search: urlFolioParam } : {}),
-    ...(urlStatusParam ? { status: urlStatusParam } : {}),
-  }));
+  const hasInitialDeepLink = Boolean(
+    urlFolioParam ||
+    urlSujetoPasivoParam ||
+    urlStatusParam ||
+    normalizedUrlValidity ||
+    normalizedUrlCompliance,
+  );
+
+  const [initialSeed] = useState<Partial<SolicitudesFilterState>>(() =>
+    hasInitialDeepLink
+      ? {
+          ...EMPTY_SOLICITUDES_FILTERS,
+          ...(urlFolioParam ? { search: urlFolioParam } : {}),
+          ...(urlSujetoPasivoParam ? { sujetoPasivo: urlSujetoPasivoParam } : {}),
+          ...(urlStatusParam ? { status: urlStatusParam } : {}),
+          ...(normalizedUrlValidity ? { validity: normalizedUrlValidity } : {}),
+          ...(normalizedUrlCompliance ? { compliance: normalizedUrlCompliance } : {}),
+        }
+      : {},
+  );
 
   const filterState = useQueryFilters<SolicitudesFilterState>({
     initialFilters: EMPTY_SOLICITUDES_FILTERS,
+    storageKey: "solicitudes",
     seedFilters: initialSeed,
     debounceKeys: ["search"],
     onFiltersResetPage: resetPages,
   });
+  const { clearAll: clearFilterState, patchFilters } = filterState;
 
-  const lastAppliedDeepLink = useRef<string>(`${urlFolioParam}|${urlStatusParam}`);
+  const lastAppliedDeepLink = useRef<string>(
+    `${urlFolioParam}|${urlSujetoPasivoParam}|${urlStatusParam}|${normalizedUrlValidity}|${normalizedUrlCompliance}`,
+  );
 
   useEffect(() => {
     const nextTab = parseTabParam(urlTabParam, defaultTab);
-    const linkSignature = `${urlFolioParam}|${urlStatusParam}`;
-    // Aplica deep links de folio o estado solo cuando cambian respecto al último vínculo procesado.
+    const linkSignature = `${urlFolioParam}|${urlSujetoPasivoParam}|${urlStatusParam}|${normalizedUrlValidity}|${normalizedUrlCompliance}`;
+    // Aplica deep links de folio, sujeto pasivo, estado, vigencia o cumplimiento solo cuando cambian respecto al último vínculo procesado.
     const hasNewDeepLink =
-      (urlFolioParam !== "" || urlStatusParam !== "") &&
+      (urlFolioParam !== "" ||
+        urlSujetoPasivoParam !== "" ||
+        urlStatusParam !== "" ||
+        normalizedUrlValidity !== "" ||
+        normalizedUrlCompliance !== "") &&
       linkSignature !== lastAppliedDeepLink.current;
 
     const timer = window.setTimeout(() => {
       setActiveTab(nextTab);
       if (hasNewDeepLink) {
         lastAppliedDeepLink.current = linkSignature;
-        filterState.patchFilters({
+        patchFilters({
+          ...EMPTY_SOLICITUDES_FILTERS,
           ...(urlFolioParam ? { search: urlFolioParam } : {}),
+          ...(urlSujetoPasivoParam ? { sujetoPasivo: urlSujetoPasivoParam } : {}),
           ...(urlStatusParam ? { status: urlStatusParam } : {}),
+          ...(normalizedUrlValidity ? { validity: normalizedUrlValidity } : {}),
+          ...(normalizedUrlCompliance ? { compliance: normalizedUrlCompliance } : {}),
         });
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [defaultTab, filterState, urlFolioParam, urlStatusParam, urlTabParam]);
+  }, [
+    defaultTab,
+    normalizedUrlCompliance,
+    normalizedUrlValidity,
+    patchFilters,
+    urlFolioParam,
+    urlStatusParam,
+    urlSujetoPasivoParam,
+    urlTabParam,
+  ]);
 
   const handleTabChange = useCallback(
     (nextTab: SolicitudesTab) => {
       setActiveTab(nextTab);
+      lastAppliedDeepLink.current = EMPTY_DEEP_LINK;
       const nextParams = new URLSearchParams(searchParams);
       nextParams.set("tab", nextTab);
       nextParams.delete("folio");
+      nextParams.delete("sujetoPasivo");
       nextParams.delete("status");
+      nextParams.delete("validity");
+      nextParams.delete("compliance");
       setSearchParams(nextParams, { replace: true });
     },
     [searchParams, setSearchParams],
   );
 
   const handleClearAll = useCallback(() => {
-    filterState.clearAll();
+    clearFilterState();
     setRelatedFilter("");
     resetPages();
-    if (searchParams.has("folio") || searchParams.has("status")) {
+    lastAppliedDeepLink.current = EMPTY_DEEP_LINK;
+    if (
+      searchParams.has("folio") ||
+      searchParams.has("sujetoPasivo") ||
+      searchParams.has("status") ||
+      searchParams.has("validity") ||
+      searchParams.has("compliance")
+    ) {
       const nextParams = new URLSearchParams(searchParams);
       nextParams.delete("folio");
+      nextParams.delete("sujetoPasivo");
       nextParams.delete("status");
+      nextParams.delete("validity");
+      nextParams.delete("compliance");
       setSearchParams(nextParams, { replace: true });
     }
-  }, [filterState, resetPages, searchParams, setSearchParams]);
+  }, [clearFilterState, resetPages, searchParams, setSearchParams]);
+
+  const handleSelectRelated = useCallback(
+    (nextRelated: string) => {
+      setRelatedFilter(nextRelated);
+      resetPages();
+    },
+    [resetPages],
+  );
 
   const setTabPage = useCallback((tabId: SolicitudesTab, nextPage: number) => {
     setPages((prev) => (prev[tabId] === nextPage ? prev : { ...prev, [tabId]: nextPage }));
@@ -307,11 +377,7 @@ export function SolicitudesShellPage({
           mode="solicitudes"
           onClearExternalFilters={handleClearAll}
           onControlledPageChange={(nextPage) => setTabPage("solicitudes", nextPage)}
-          onOpenPublicadaFolio={(folio) => {
-            filterState.patchFilters({ search: folio });
-            setActiveTab("publicadas");
-          }}
-          onSelectRelated={setRelatedFilter}
+          onSelectRelated={handleSelectRelated}
           onTotalChange={(total) => updateCount("solicitudes", total)}
           relatedFilter={relatedFilter}
           service={resolvedSolicitudesService}
@@ -324,7 +390,7 @@ export function SolicitudesShellPage({
           mode="por-publicar"
           onClearExternalFilters={handleClearAll}
           onControlledPageChange={(nextPage) => setTabPage("por-publicar", nextPage)}
-          onSelectRelated={setRelatedFilter}
+          onSelectRelated={handleSelectRelated}
           onTotalChange={(total) => updateCount("por-publicar", total)}
           relatedFilter={relatedFilter}
           service={resolvedSolicitudesService}
@@ -337,10 +403,10 @@ export function SolicitudesShellPage({
           onClearExternalFilters={handleClearAll}
           onControlledPageChange={(nextPage) => setTabPage("publicadas", nextPage)}
           onOpenSolicitudFolio={(folio) => {
-            filterState.patchFilters({ search: folio });
-            setActiveTab("solicitudes");
+            patchFilters({ search: folio });
+            handleTabChange("solicitudes");
           }}
-          onSelectRelated={setRelatedFilter}
+          onSelectRelated={handleSelectRelated}
           onTotalChange={(total) => updateCount("publicadas", total)}
           relatedFilter={relatedFilter}
           service={resolvedPublicadasService}
@@ -355,10 +421,6 @@ export function SolicitudesShellPage({
           }}
           onClearExternalFilters={handleClearAll}
           onNavigatePorPublicar={() => handleTabChange("por-publicar")}
-          onOpenPublicadaFolio={(folio) => {
-            filterState.patchFilters({ search: folio });
-            handleTabChange("publicadas");
-          }}
           onTotalChange={(total) => updateCount("tablero", total)}
           relatedFilter={relatedFilter}
           solicitudesService={resolvedSolicitudesService}

@@ -475,12 +475,13 @@ describe("solicitudes de solo lectura", () => {
     );
 
     expect(await screen.findByText("F-102")).toBeVisible();
-    expect(screen.getByText("Lím. 08-11-2026")).toBeVisible();
-    expect(screen.getByText("Lím. 19-11-2026")).toBeVisible();
+    expect(screen.getByText("DDL 08-11-2026")).toBeVisible();
+    expect(screen.getByText("Resp. 17-11-2026")).toBeVisible();
+    expect(screen.queryByText("DDL 19-11-2026")).toBeNull();
     expect(screen.getByText("RDP")).toBeVisible();
     expect(screen.getByText("17-11-26 (+2d)")).toBeVisible();
     expect(screen.getByText("FDP")).toBeVisible();
-    expect(screen.getByTitle("Directora de Administración y Finanzas Subrogante")).toBeVisible();
+    expect(screen.getByText("Directora de Administración y Finanzas Subrogante")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Ver detalle de F-102" }));
     const inspector = await screen.findByRole("complementary", {
@@ -565,6 +566,8 @@ describe("solicitudes de solo lectura", () => {
 
     await user.click(await screen.findByRole("tab", { name: /^Tablero/i }));
     expect(await screen.findByRole("region", { name: "1. Por Responder" })).toBeVisible();
+    const pendingRegion = screen.getByRole("region", { name: "1. Por Responder" });
+    expect(within(pendingRegion).getByText(/^DDL 08-11-26/)).toBeVisible();
     expect(screen.getByRole("region", { name: "2. En Agenda" })).toBeVisible();
     expect(screen.getByRole("region", { name: "3. Suspendidas" })).toBeVisible();
     expect(screen.getByRole("region", { name: "4. Por Publicar" })).toBeVisible();
@@ -583,8 +586,13 @@ describe("solicitudes de solo lectura", () => {
     expect(
       await screen.findByRole("complementary", { name: /Detalle de solicitud F-AG-1/i }),
     ).toBeVisible();
+    const boardGrid = pendingRegion.closest(".lc-board-grid");
+    expect(boardGrid).toHaveAttribute("data-active-lane", "agenda");
+    expect(screen.getByRole("region", { name: "3. Suspendidas" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "4. Por Publicar" })).toBeVisible();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("complementary")).not.toBeInTheDocument());
+    expect(boardGrid).toHaveAttribute("data-active-lane", "none");
 
     const results = await axe.run(container, {
       rules: { "color-contrast": { enabled: false } },
@@ -734,6 +742,7 @@ describe("solicitudes de solo lectura", () => {
     const pendingItem: SolicitudListItem = {
       ...item,
       status: "Aceptada",
+      responseDate: "2026-11-03",
       scheduledDate: "2026-11-10 10:00",
       publicationDeadline: "2026-11-20",
     };
@@ -770,12 +779,15 @@ describe("solicitudes de solo lectura", () => {
     );
 
     expect(await screen.findByText("F-101")).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Agendada / Resp." })).toBeVisible();
+    expect(screen.getByText("10-11-2026 10:00")).toBeVisible();
+    expect(screen.getByText("Resp. 03-11-2026")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Exportar PDF" }));
     await user.click(await screen.findByRole("button", { name: "Confirmar exportación" }));
 
     await waitFor(() => expect(capturedPdfInputs).toHaveLength(1));
     const statusCell = capturedPdfInputs[0]?.documentModel.sections[0]?.rows[0]?.[4] ?? "";
-    expect(statusCell).toMatch(/^Pendiente de publicación\n(RDP|RFP)/);
+    expect(statusCell).toMatch(/^Pendiente de publicación\n(DDP|FDP)/);
   });
 
   it("usa tabCounts consolidado en SolicitudesShellPage cuando el gateway lo provee", async () => {

@@ -78,6 +78,7 @@ interface AdminModalsProps {
   readonly onSubmitUser: (event: FormEvent) => void;
   readonly userSubmitting: boolean;
   readonly excelImportState: ExcelImportModalState;
+  readonly mutationErrorText?: string | null | undefined;
   readonly onCloseExcelImport: () => void;
   readonly onSelectExcelImportFile: () => void;
   readonly onConfirmExcelImport: () => void;
@@ -86,6 +87,8 @@ interface AdminModalsProps {
   readonly confirmSubmitting: boolean;
   readonly onCloseConfirm: () => void;
 }
+
+const CHILEAN_RUT_PATTERN = /^\d{1,8}(?:\.\d{3})*-[0-9kK]$/i;
 
 function parseAssistedRuts(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -108,6 +111,7 @@ export function AdminModals({
   confirmState,
   confirmSubmitting,
   excelImportState,
+  mutationErrorText,
   onAuditFormChange,
   onAuditModalChange,
   onCloseConfirm,
@@ -254,6 +258,14 @@ export function AdminModals({
         title={auditForm.id ? "Editar control semanal" : "Registrar control semanal"}
       >
         <form className="space-y-4" onSubmit={onSubmitAudit}>
+          {mutationErrorText ? (
+            <div
+              className="rounded border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger-strong"
+              role="alert"
+            >
+              {mutationErrorText}
+            </div>
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs font-medium">
               <span>Fecha de corte</span>
@@ -376,7 +388,12 @@ export function AdminModals({
             </div>
           ) : null}
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button onClick={() => onAuditModalChange(false)} size="sm" variant="secondary">
+            <Button
+              onClick={() => onAuditModalChange(false)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
               Cancelar
             </Button>
             <Button
@@ -398,6 +415,14 @@ export function AdminModals({
         title={userEditingId ? "Editar usuario" : "Agregar usuario"}
       >
         <form className="space-y-4" onSubmit={onSubmitUser}>
+          {mutationErrorText ? (
+            <div
+              className="rounded border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger-strong"
+              role="alert"
+            >
+              {mutationErrorText}
+            </div>
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs font-medium sm:col-span-2">
               <span>Correo electrónico</span>
@@ -450,8 +475,18 @@ export function AdminModals({
               <Input
                 onChange={(event) => {
                   const val = event.target.value;
+                  const trimmed = val.trim();
                   onSubjectQueryChange(val);
-                  onUserFormChange({ ...userForm, rut: val || null });
+                  // Conserva solo RUT completos en `userForm.rut` para evitar persistir términos parciales de búsqueda.
+                  onUserFormChange({
+                    ...userForm,
+                    rut:
+                      trimmed === ""
+                        ? null
+                        : CHILEAN_RUT_PATTERN.test(trimmed)
+                          ? trimmed
+                          : userForm.rut,
+                  });
                 }}
                 placeholder="Buscar por nombre o RUN..."
                 required={userForm.role === "Sujeto Pasivo"}
@@ -472,7 +507,7 @@ export function AdminModals({
                       className="rounded border border-border bg-surface px-2 py-1 text-xs text-foreground hover:bg-muted"
                       onClick={() => {
                         onUserFormChange({ ...userForm, rut: match.rut });
-                        onSubjectQueryChange(match.rut);
+                        onSubjectQueryChange("");
                       }}
                       type="button"
                     >
@@ -482,7 +517,10 @@ export function AdminModals({
                       <button
                         aria-label={`Agregar ${match.rut} como asistido`}
                         className="rounded border border-primary/40 bg-primary/10 px-1.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
-                        onClick={() => addAssistedRut(match.rut)}
+                        onClick={() => {
+                          addAssistedRut(match.rut);
+                          onSubjectQueryChange("");
+                        }}
                         type="button"
                       >
                         + Asistido
@@ -530,7 +568,12 @@ export function AdminModals({
           ) : null}
 
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button onClick={() => onUserModalChange(false)} size="sm" variant="secondary">
+            <Button
+              onClick={() => onUserModalChange(false)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
               Cancelar
             </Button>
             <Button disabled={userSubmitting} size="sm" type="submit">

@@ -27,7 +27,11 @@ import {
   describeActiveFilterTokens,
   joinCellLines,
 } from "../shared/export-helpers";
-import { formatShortDate } from "../shared/status-semantics";
+import {
+  formatDisplayFolio,
+  formatLocalIsoDate,
+  formatShortDate,
+} from "../shared/status-semantics";
 import { TruncatedText } from "../shared/TruncatedText";
 import { useDelayedLoading } from "../shared/use-delayed-loading";
 import { useInspectorNavigation } from "../shared/use-inspector-navigation";
@@ -119,6 +123,7 @@ export function SujetosPasivosIncorporacionesTab({
   const { clearAll, debouncedFilters, filters, patchFilters, setFilter } =
     useQueryFilters<IncorporacionFilterState>({
       initialFilters: EMPTY_INCORPORACION_FILTERS,
+      storageKey: "sujetos-pasivos-incorporaciones",
       debounceKeys: ["search"],
       onFiltersResetPage: resetPage,
     });
@@ -173,13 +178,16 @@ export function SujetosPasivosIncorporacionesTab({
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
-      if (active) void load();
+      if (active) {
+        setSelected(null);
+        void load();
+      }
     });
     return () => {
       active = false;
       requestVersion.current += 1;
     };
-  }, [load]);
+  }, [load, session?.representation?.rut]);
 
   const filterTokens = useMemo<ReadonlyArray<FilterTokenDef>>(
     () => [
@@ -197,7 +205,12 @@ export function SujetosPasivosIncorporacionesTab({
         label: "Ingreso desde",
         kind: "date",
         value: filters.dateFrom,
-        onChange: (nextVal) => patchFilters({ dateFrom: nextVal }),
+        maxDate: filters.dateTo || undefined,
+        onChange: (nextVal) =>
+          patchFilters({
+            dateFrom: nextVal,
+            ...(nextVal && filters.dateTo && nextVal > filters.dateTo ? { dateTo: nextVal } : {}),
+          }),
         onClear: () => patchFilters({ dateFrom: "" }),
       },
       {
@@ -205,7 +218,14 @@ export function SujetosPasivosIncorporacionesTab({
         label: "Ingreso hasta",
         kind: "date",
         value: filters.dateTo,
-        onChange: (nextVal) => patchFilters({ dateTo: nextVal }),
+        minDate: filters.dateFrom || undefined,
+        onChange: (nextVal) =>
+          patchFilters({
+            dateTo: nextVal,
+            ...(nextVal && filters.dateFrom && nextVal < filters.dateFrom
+              ? { dateFrom: nextVal }
+              : {}),
+          }),
         onClear: () => patchFilters({ dateTo: "" }),
       },
     ],
@@ -254,16 +274,18 @@ export function SujetosPasivosIncorporacionesTab({
     ];
   }, [result, setFilter]);
 
+  const hasDetail = Boolean(selected);
+
   const columns = useMemo<ReadonlyArray<EditorialColumnDef<SujetoPasivoIncorporacionItem>>>(
     () => [
       {
         id: "folio",
         header: "Folio",
         mono: true,
-        widthClass: "w-32",
+        widthClass: "w-36",
         renderCell: (row) => (
           <button
-            className="block w-full truncate text-left font-mono font-medium text-primary hover:underline focus-visible:underline focus-visible:outline-none"
+            className="inline-block whitespace-nowrap text-left font-mono font-medium text-primary hover:underline focus-visible:underline focus-visible:outline-none"
             onClick={(event) => {
               // Evita ejecutar dos veces la selección sobre el onRowClick de la fila.
               event.stopPropagation();
@@ -273,7 +295,7 @@ export function SujetosPasivosIncorporacionesTab({
             title={row.folio}
             type="button"
           >
-            {row.folio}
+            {formatDisplayFolio(row.folio)}
           </button>
         ),
       },
@@ -281,7 +303,7 @@ export function SujetosPasivosIncorporacionesTab({
         id: "dates",
         header: "Ingreso / Plazo",
         mono: true,
-        widthClass: "w-36",
+        widthClass: !hasDetail ? "w-32" : "hidden xl:table-cell xl:w-32",
         renderCell: (row) => (
           <div className="space-y-1">
             <div className="truncate">{formatShortDate(row.entryDate)}</div>
@@ -335,7 +357,7 @@ export function SujetosPasivosIncorporacionesTab({
         },
       },
     ],
-    [],
+    [hasDetail],
   );
 
   const inspectorNav = useInspectorNavigation(
@@ -448,7 +470,7 @@ export function SujetosPasivosIncorporacionesTab({
                     ? `Representación activa: ${session.representation.name}`
                     : "Consolidado SISPH · Plazo de 10 días hábiles",
                   reportCode: null,
-                  generatedAt: new Date().toISOString().slice(0, 10),
+                  generatedAt: formatLocalIsoDate(),
                   summary: [
                     { label: "Registros exportados", value: String(exportedItems.length) },
                     { label: "Total SISPH", value: String(currentResult.summary.total) },

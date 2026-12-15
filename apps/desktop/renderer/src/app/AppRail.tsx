@@ -1,17 +1,27 @@
-import { Tooltip, TooltipContent, TooltipTrigger, cn } from "@lobbycontrol/ui";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  cn,
+} from "@lobbycontrol/ui";
 import {
   BarChart3,
-  Bell,
   Calendar,
   Gift,
   Headphones,
   LayoutGrid,
+  LogOut,
   Mail,
   Plane,
   Settings,
+  UserRoundCog,
   Users,
   type LucideIcon,
 } from "lucide-react";
+import { useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import lobbyV4Icon from "../assets/lobby-v4-icon.svg";
 import { useDashboard } from "../dashboard/DashboardContext";
@@ -20,6 +30,7 @@ import { useSession } from "../session/SessionContext";
 interface RailNavItem {
   readonly id: string;
   readonly path: string;
+  readonly matchPaths?: readonly string[] | undefined;
   readonly label: string;
   readonly shortLabel: string;
   readonly icon: LucideIcon;
@@ -41,6 +52,7 @@ const RAIL_ITEMS: ReadonlyArray<RailNavItem> = [
   {
     id: "solicitudes",
     path: "/solicitudes",
+    matchPaths: ["/publicadas"],
     label: "Solicitudes",
     shortLabel: "Solicitudes",
     icon: Mail,
@@ -88,14 +100,6 @@ const RAIL_ITEMS: ReadonlyArray<RailNavItem> = [
     section: "system",
   },
   {
-    id: "alertas",
-    path: "/alertas",
-    label: "Centro de Alertas",
-    shortLabel: "Alertas",
-    icon: Bell,
-    section: "system",
-  },
-  {
     id: "helpdesk",
     path: "/helpdesk",
     label: "Asistencia Técnica",
@@ -130,9 +134,10 @@ function computeInitials(displayName?: string | null): string {
  * @param props.onOpenProfileModal - Callback que abre el selector de perfil y representación activa.
  */
 export function AppRail({ onOpenProfileModal }: { readonly onOpenProfileModal: () => void }) {
-  const { session } = useSession();
+  const { logout, session } = useSession();
   const { summary } = useDashboard();
   const { pathname } = useLocation();
+  const [accountOpen, setAccountOpen] = useState(false);
   // Oculta las rutas administrativas mientras el administrador opera bajo una representación delegada.
   const isAdmin = session?.role === "Administrador" && !session.representation;
 
@@ -149,14 +154,18 @@ export function AppRail({ onOpenProfileModal }: { readonly onOpenProfileModal: (
   const renderItem = (item: RailNavItem) => {
     const Icon = item.icon;
     const badge = getBadgeCount(item.id);
+    const candidates = [item.path, ...(item.matchPaths ?? [])];
     // La ruta raíz usa coincidencia exacta (end) para no quedar marcada en subrutas.
     const isActive = item.end
-      ? pathname === item.path
-      : pathname === item.path || pathname.startsWith(`${item.path}/`);
+      ? candidates.some((candidate) => pathname === candidate)
+      : candidates.some(
+          (candidate) => pathname === candidate || pathname.startsWith(`${candidate}/`),
+        );
     return (
       <Tooltip key={item.id}>
         <TooltipTrigger asChild>
           <NavLink
+            aria-current={isActive ? "page" : undefined}
             aria-label={item.label}
             className={cn(
               "relative flex w-20 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus xl:gap-1.5 xl:py-2.5",
@@ -208,21 +217,66 @@ export function AppRail({ onOpenProfileModal }: { readonly onOpenProfileModal: (
       </div>
 
       <div className="mt-2 flex w-full shrink-0 flex-col items-center border-t border-border pt-2.5">
-        <Tooltip>
-          <TooltipTrigger asChild>
+        <Popover onOpenChange={setAccountOpen} open={accountOpen}>
+          <PopoverTrigger asChild>
             <button
-              aria-label="Perfil y representación activa"
+              aria-label="Perfil y cuenta"
               className="flex size-8 items-center justify-center rounded-full border border-border bg-background font-mono text-xs font-bold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-              onClick={onOpenProfileModal}
+              title={`${session?.displayName ?? "Cuenta"} · Perfil y cuenta`}
               type="button"
             >
               {computeInitials(session?.displayName)}
             </button>
-          </TooltipTrigger>
-          <TooltipContent side="right">
-            <span>{session?.displayName ?? "Perfil"} · Cambiar representación</span>
-          </TooltipContent>
-        </Tooltip>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-64 space-y-3 p-3 text-xs" side="right">
+            <div className="space-y-0.5 border-b border-border pb-2.5">
+              <div className="truncate font-semibold text-foreground">
+                {session?.displayName ?? "Usuario"}
+              </div>
+              {session?.email ? (
+                <div className="truncate font-mono text-xs text-muted-foreground">
+                  {session.email}
+                </div>
+              ) : null}
+              <div className="truncate text-xs text-primary">
+                {session?.representation
+                  ? `Representando a ${session.representation.name}`
+                  : isAdmin
+                    ? "Vista Institucional Global"
+                    : (session?.role ?? "Sesión activa")}
+              </div>
+            </div>
+
+            <button
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              onClick={() => {
+                setAccountOpen(false);
+                onOpenProfileModal();
+              }}
+              type="button"
+            >
+              <UserRoundCog
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground"
+              />
+              <span>Cambiar perfil</span>
+            </button>
+
+            <div className="border-t border-border pt-2">
+              <button
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left font-medium text-danger transition-colors hover:bg-danger-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                onClick={() => {
+                  setAccountOpen(false);
+                  void logout();
+                }}
+                type="button"
+              >
+                <LogOut aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>Cerrar sesión</span>
+              </button>
+            </div>
+          </PopoverContent>
+        </Popover>
       </div>
     </aside>
   );

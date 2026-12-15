@@ -4,7 +4,7 @@ import {
   resolveDirectionKeyFilter,
   type SujetoPasivoCatalogItem,
 } from "@lobbycontrol/contracts";
-import type { FilterTokenDef, FilterTokenSelectOption } from "@lobbycontrol/ui";
+import type { FilterDatePreset, FilterTokenDef, FilterTokenSelectOption } from "@lobbycontrol/ui";
 import { useEffect, useMemo, useState } from "react";
 import { useOptionalDashboard } from "../dashboard/DashboardContext";
 
@@ -15,16 +15,26 @@ export type ValidityValue = "" | "vigentes" | "no_vigentes";
 export interface SubjectScopeState {
   readonly validity: string;
   readonly direction: string;
-  readonly sujetoPasivo: string;
-  readonly position: string;
+  readonly sujetoPasivo?: string | undefined;
+  readonly position?: string | undefined;
   readonly dateFrom: string;
   readonly dateTo: string;
+}
+
+/** Subconjunto de cambios emitidos al actualizar los filtros de alcance. */
+export interface SubjectScopePatch {
+  readonly validity?: string;
+  readonly direction?: string;
+  readonly sujetoPasivo?: string;
+  readonly position?: string;
+  readonly dateFrom?: string;
+  readonly dateTo?: string;
 }
 
 /** Opciones de configuración para {@link useSubjectScopeFilters}. */
 export interface UseSubjectScopeFiltersOptions {
   readonly state: SubjectScopeState;
-  readonly onChange: (patch: Partial<SubjectScopeState>) => void;
+  readonly onChange: (patch: SubjectScopePatch) => void;
   readonly includeValidity?: boolean | undefined;
   readonly includeDirection?: boolean | undefined;
   readonly includeSubject?: boolean | undefined;
@@ -46,6 +56,67 @@ const VALIDITY_OPTIONS: ReadonlyArray<FilterTokenSelectOption> = [
 function matchesDirection(position: string, directionInput: string): boolean {
   const key = resolveDirectionKeyFilter(directionInput);
   return !key || classifyPositionDirection(position)?.key === key;
+}
+
+function formatLocalIso(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function buildDateRangePresets(
+  onChange: (patch: SubjectScopePatch) => void,
+): ReadonlyArray<FilterDatePreset> {
+  return [
+    {
+      id: "current-month",
+      label: "Mes actual",
+      onSelect: () => {
+        const today = new Date();
+        onChange({
+          dateFrom: formatLocalIso(new Date(today.getFullYear(), today.getMonth(), 1)),
+          dateTo: formatLocalIso(today),
+        });
+      },
+    },
+    {
+      id: "previous-month",
+      label: "Mes anterior",
+      onSelect: () => {
+        const today = new Date();
+        const firstPrev = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+        const lastPrev = new Date(today.getFullYear(), today.getMonth(), 0);
+        onChange({
+          dateFrom: formatLocalIso(firstPrev),
+          dateTo: formatLocalIso(lastPrev),
+        });
+      },
+    },
+    {
+      id: "last-30-days",
+      label: "Últimos 30 días",
+      onSelect: () => {
+        const today = new Date();
+        const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
+        onChange({
+          dateFrom: formatLocalIso(start),
+          dateTo: formatLocalIso(today),
+        });
+      },
+    },
+    {
+      id: "current-year",
+      label: "Año en curso",
+      onSelect: () => {
+        const today = new Date();
+        onChange({
+          dateFrom: formatLocalIso(new Date(today.getFullYear(), 0, 1)),
+          dateTo: formatLocalIso(today),
+        });
+      },
+    },
+  ];
 }
 
 function filterByValidity(
@@ -184,6 +255,8 @@ export function useSubjectScopeFilters({
       .map((pos) => ({ value: pos, label: pos }));
   }, [scopedCatalog, state.direction, state.sujetoPasivo]);
 
+  const dateRangePresets = useMemo(() => buildDateRangePresets(onChange), [onChange]);
+
   return useMemo(() => {
     const tokens: FilterTokenDef[] = [];
 
@@ -277,7 +350,7 @@ export function useSubjectScopeFilters({
         label: "Sujeto Pasivo",
         activeLabel: false,
         kind: "combobox",
-        value: state.sujetoPasivo,
+        value: state.sujetoPasivo ?? "",
         placeholder: "Elegir autoridad...",
         options: subjectOptions,
         loading: isLoading,
@@ -315,7 +388,7 @@ export function useSubjectScopeFilters({
         label: "Cargo",
         activeLabel: false,
         kind: "combobox",
-        value: state.position,
+        value: state.position ?? "",
         placeholder: state.sujetoPasivo ? "Elegir cargo..." : "Buscar cargo...",
         options: positionOptions,
         loading: isLoading,
@@ -354,6 +427,7 @@ export function useSubjectScopeFilters({
         kind: "date",
         value: state.dateFrom,
         maxDate: state.dateTo || undefined,
+        datePresets: dateRangePresets,
         onChange: (nextFrom) => {
           // Descarta selecciones que invertirían el rango respecto a la fecha de término vigente.
           if (nextFrom && state.dateTo && nextFrom > state.dateTo) return;
@@ -368,6 +442,7 @@ export function useSubjectScopeFilters({
         kind: "date",
         value: state.dateTo,
         minDate: state.dateFrom || undefined,
+        datePresets: dateRangePresets,
         onChange: (nextTo) => {
           if (nextTo && state.dateFrom && nextTo < state.dateFrom) return;
           onChange({ dateTo: nextTo });
@@ -379,6 +454,7 @@ export function useSubjectScopeFilters({
     return tokens;
   }, [
     dateRangeLabel,
+    dateRangePresets,
     directionOptions,
     includeDateRange,
     includePosition,

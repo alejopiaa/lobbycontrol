@@ -1,6 +1,7 @@
 import {
   ApplicationError,
   SessionApplicationService,
+  subscribeSessionExpired,
   type SessionGateway,
 } from "@lobbycontrol/application";
 import type {
@@ -18,6 +19,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { clearPersistedQueryFilters } from "../shared/use-query-filters";
 
 /** Estados posibles del ciclo de autenticación en el cliente. */
 export type SessionStatus = "loading" | "anonymous" | "authenticating" | "authenticated";
@@ -28,11 +30,14 @@ interface SessionContextValue {
   readonly directory: IdentityDirectoryStatus | null;
   readonly representations: readonly ActiveRepresentation[];
   readonly error: ApplicationError | null;
+  readonly reauthPromptError: ApplicationError | null;
   readonly login: () => Promise<void>;
   readonly cancelLogin: () => Promise<void>;
   readonly logout: () => Promise<void>;
   readonly retry: () => Promise<void>;
-  readonly switchRepresentation: (target: ActiveRepresentation | null) => Promise<void>;
+  readonly dismissReauthPrompt: () => void;
+  readonly reauthenticate: () => Promise<void>;
+  readonly switchRepresentation: (target: ActiveRepresentation | null) => Promise<boolean>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -71,7 +76,9 @@ export function SessionProvider({
   const [directory, setDirectory] = useState<IdentityDirectoryStatus | null>(null);
   const [representations, setRepresentations] = useState<readonly ActiveRepresentation[]>([]);
   const [error, setError] = useState<ApplicationError | null>(null);
+  const [reauthPromptError, setReauthPromptError] = useState<ApplicationError | null>(null);
   const activeLogin = useRef<string | null>(null);
+  const bootstrapVersion = useRef(0);
 
   const loadRepresentations = useCallback(
     async (current: SessionView | null) => {
@@ -89,15 +96,20 @@ export function SessionProvider({
   );
 
   const retry = useCallback(async () => {
+    const version = ++bootstrapVersion.current;
     setStatus("loading");
     setError(null);
+    setReauthPromptError(null);
     try {
       const bootstrapped = await service.bootstrap();
+      if (bootstrapVersion.current !== version) return;
       setDirectory(bootstrapped.directory);
       setSession(bootstrapped.session);
       setStatus(bootstrapped.session ? "authenticated" : "anonymous");
       await loadRepresentations(bootstrapped.session);
     } catch (caught) {
+      if (bootstrapVersion.current !== version) return;
+      setDirectory(null);
       setSession(null);
       setRepresentations([]);
       setStatus("anonymous");
@@ -118,6 +130,7 @@ export function SessionProvider({
     activeLogin.current = requestId;
     setStatus("authenticating");
     setError(null);
+    setReauthPromptError(null);
     try {
       const authenticated = await service.login(requestId);
       // Ignora resultados tardíos si el usuario canceló o inició otro flujo paralelo.
@@ -156,6 +169,8 @@ export function SessionProvider({
   const logout = useCallback(async () => {
     activeLogin.current = null;
     setError(null);
+    setReauthPromptError(null);
+    clearPersistedQueryFilters();
     try {
       await service.logout();
     } catch (caught) {
@@ -167,10 +182,26 @@ export function SessionProvider({
     }
   }, [service]);
 
+  const dismissReauthPrompt = useCallback(() => {
+    setReauthPromptError(null);
+  }, []);
+
+  const reauthenticate = useCallback(async () => {
+    setReauthPromptError(null);
+    clearPersistedQueryFilters();
+    await service.logout().catch(() => undefined);
+    setSession(null);
+    setRepresentations([]);
+    await login();
+  }, [login, service]);
+
   const switchRepresentation = useCallback(
-    async (target: ActiveRepresentation | null) => {
+    async (target: ActiveRepresentation | null): Promise<boolean> => {
+      setError(null);
       try {
         setSession(await service.switchRepresentation(target));
+        clearPersistedQueryFilters();
+        return true;
       } catch (caught) {
         setError(
           publicFailure(
@@ -179,6 +210,7 @@ export function SessionProvider({
             "No fue posible cambiar la representación.",
           ),
         );
+        return false;
       }
     },
     [service],
@@ -186,26 +218,54 @@ export function SessionProvider({
 
   useEffect(() => {
     if (!session || status !== "authenticated") return undefined;
-    // Programa la extensión de sesión 5 minutos antes de expirar para evitar cortes durante el trabajo activo.
-    const refreshAt = Date.parse(session.expiresAt) - Date.now() - 5 * 60_000;
-    const timer = window.setTimeout(
-      () => {
+    let active = true;
+    let timer: number | null = null;
+    const expiresAtMs = Date.parse(session.expiresAt);
+    if (!Number.isFinite(expiresAtMs)) return undefined;
+
+    const maxTimeoutMs = 2_147_483_647;
+    const schedule = (delayMs: number) => {
+      if (!active) return;
+      const boundedDelay = Math.min(Math.max(1_000, delayMs), maxTimeoutMs);
+      timer = window.setTimeout(() => {
+        if (!active) return;
         void service
           .extend(session)
-          .then(setSession)
+          .then((nextSession) => {
+            if (!active) return;
+            setSession(nextSession);
+          })
           .catch((caught: unknown) => {
+            if (!active) return;
             if (caught instanceof ApplicationError && caught.code === "AUTH_REAUTH_REQUIRED") {
+              clearPersistedQueryFilters();
+              setReauthPromptError(null);
               setSession(null);
               setRepresentations([]);
               setStatus("anonymous");
               setError(caught);
+              return;
             }
+            // Reprograma la extensión tras fallos transitorios de red mientras siga vigente la sesión actual.
+            schedule(60_000);
           });
-      },
-      Math.max(1_000, refreshAt),
-    );
-    return () => window.clearTimeout(timer);
+      }, boundedDelay);
+    };
+
+    // Programa la extensión de sesión 5 minutos antes de expirar para evitar cortes durante el trabajo activo.
+    schedule(expiresAtMs - Date.now() - 5 * 60_000);
+    return () => {
+      active = false;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, [service, session, status]);
+
+  useEffect(() => {
+    if (status !== "authenticated") return undefined;
+    return subscribeSessionExpired((caught) => {
+      setReauthPromptError(caught);
+    });
+  }, [status]);
 
   const value = useMemo(
     () => ({
@@ -214,18 +274,24 @@ export function SessionProvider({
       directory,
       representations,
       error,
+      reauthPromptError,
       login,
       cancelLogin,
       logout,
       retry,
+      dismissReauthPrompt,
+      reauthenticate,
       switchRepresentation,
     }),
     [
       cancelLogin,
       directory,
+      dismissReauthPrompt,
       error,
       login,
       logout,
+      reauthPromptError,
+      reauthenticate,
       representations,
       retry,
       session,

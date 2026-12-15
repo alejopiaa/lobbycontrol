@@ -20,13 +20,14 @@ import {
   type FilterTokenDef,
 } from "@lobbycontrol/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useSession } from "../session/SessionContext";
 import {
   collectFilteredRows,
   describeActiveFilterTokens,
   joinCellLines,
 } from "../shared/export-helpers";
-import { formatShortDate } from "../shared/status-semantics";
+import { formatClpCurrency, formatLocalIsoDate, formatShortDate } from "../shared/status-semantics";
 import { TruncatedText } from "../shared/TruncatedText";
 import { useDelayedLoading } from "../shared/use-delayed-loading";
 import { useInspectorNavigation } from "../shared/use-inspector-navigation";
@@ -73,14 +74,6 @@ function publicFailure(error: unknown): ApplicationError {
       );
 }
 
-function formatClp(value: number): string {
-  return new Intl.NumberFormat("es-CL", {
-    style: "currency",
-    currency: "CLP",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
-
 /**
  * Página de consulta, filtrado, inspección y exportación del registro de viajes.
  *
@@ -93,16 +86,47 @@ export function ViajesPage({
   readonly service?: ViajesApplicationService | undefined;
 }) {
   const { session } = useSession();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlSujetoPasivoParam = searchParams.get("sujetoPasivo") ?? "";
   const service = useMemo(() => suppliedService ?? defaultService(), [suppliedService]);
   const { page, pageSize, resetPage, setPage } = usePagination(10);
   const { exporting, exportModal, openExcelExport, openPdfExport } = useTableExport();
 
+  const [initialSeed] = useState<Partial<ViajesFilterState>>(() =>
+    urlSujetoPasivoParam ? { ...EMPTY_VIAJE_FILTERS, sujetoPasivo: urlSujetoPasivoParam } : {},
+  );
+
   const { clearAll, debouncedFilters, filters, patchFilters, setFilter } =
     useQueryFilters<ViajesFilterState>({
       initialFilters: EMPTY_VIAJE_FILTERS,
+      storageKey: "viajes",
+      seedFilters: initialSeed,
       debounceKeys: ["search", "funder"],
       onFiltersResetPage: resetPage,
     });
+
+  const lastAppliedDeepLink = useRef(urlSujetoPasivoParam);
+
+  useEffect(() => {
+    if (urlSujetoPasivoParam === "" || urlSujetoPasivoParam === lastAppliedDeepLink.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      lastAppliedDeepLink.current = urlSujetoPasivoParam;
+      patchFilters({ ...EMPTY_VIAJE_FILTERS, sujetoPasivo: urlSujetoPasivoParam });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [patchFilters, urlSujetoPasivoParam]);
+
+  const handleClearAll = useCallback(() => {
+    clearAll();
+    lastAppliedDeepLink.current = "";
+    if (searchParams.has("sujetoPasivo")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("sujetoPasivo");
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [clearAll, searchParams, setSearchParams]);
 
   const [result, setResult] = useState<ViajeListPage | null>(null);
   const [selected, setSelected] = useState<ViajeListItem | null>(null);
@@ -151,10 +175,16 @@ export function ViajesPage({
     setError(null);
     try {
       const next = await service.list(query);
-      if (requestVersion.current === version) setResult(next);
+      if (requestVersion.current === version) {
+        setResult(next);
+        setSelected((prev) =>
+          prev && next.items.some((item) => item.id === prev.id) ? prev : null,
+        );
+      }
     } catch (caught) {
       if (requestVersion.current === version) {
         setResult(null);
+        setSelected(null);
         setError(publicFailure(caught));
       }
     } finally {
@@ -166,7 +196,9 @@ export function ViajesPage({
     // Difiere la carga tras el montaje e invalida requestVersion en la limpieza.
     let active = true;
     void Promise.resolve().then(() => {
-      if (active) void load();
+      if (!active) return;
+      setSelected(null);
+      void load();
     });
     return () => {
       active = false;
@@ -216,12 +248,14 @@ export function ViajesPage({
       {
         id: "totalInvestment",
         label: "Inversión Total ($ CLP)",
-        value: formatClp(result.summary.totalInvestment),
+        value: formatClpCurrency(result.summary.totalInvestment),
         subtitle: "Monto acumulado filtrado",
         tone: "neutral",
       },
     ];
   }, [result]);
+
+  const hasDetail = Boolean(selected);
 
   const columns = useMemo<ReadonlyArray<EditorialColumnDef<ViajeListItem>>>(
     () => [
@@ -264,7 +298,7 @@ export function ViajesPage({
       {
         id: "destination",
         header: "Destino",
-        widthClass: "w-40",
+        widthClass: !hasDetail ? "w-40" : "w-32",
         renderCell: (row) => (
           <TruncatedText className="truncate font-medium text-foreground" text={row.destination} />
         ),
@@ -272,7 +306,7 @@ export function ViajesPage({
       {
         id: "funding",
         header: "Financiamiento",
-        widthClass: "w-40",
+        widthClass: !hasDetail ? "w-40" : "hidden xl:table-cell xl:w-36",
         renderCell: (row) => (
           <TruncatedText
             className="truncate text-foreground"
@@ -288,13 +322,13 @@ export function ViajesPage({
         mono: true,
         widthClass: "w-28",
         renderCell: (row) => (
-          <span className="font-mono font-semibold text-foreground">
-            {formatClp(row.totalCost)}
+          <span className="block truncate font-mono font-semibold text-foreground">
+            {formatClpCurrency(row.totalCost)}
           </span>
         ),
       },
     ],
-    [],
+    [hasDetail],
   );
 
   const inspectorNav = useInspectorNavigation(
@@ -317,7 +351,7 @@ export function ViajesPage({
         <UniversalFilterBar
           countLabel="viajes"
           exportDisabled={exporting || !result?.items.length}
-          onClearAll={clearAll}
+          onClearAll={handleClearAll}
           onSearchChange={(val) => setFilter("search", val)}
           searchPlaceholder="Destino u Objeto del viaje..."
           searchValue={filters.search}
@@ -405,13 +439,13 @@ export function ViajesPage({
                       ? `Representación activa: ${session.representation.name}`
                       : "Consolidado general",
                     reportCode: null,
-                    generatedAt: new Date().toISOString().slice(0, 10),
+                    generatedAt: formatLocalIsoDate(),
                     summary: [
                       { label: "Registros exportados", value: String(exportedItems.length) },
                       { label: "Total viajes", value: String(currentResult.summary.totalTravels) },
                       {
                         label: "Inversión total",
-                        value: formatClp(currentResult.summary.totalInvestment),
+                        value: formatClpCurrency(currentResult.summary.totalInvestment),
                       },
                       { label: "Filtros activos", value: activeSummary },
                     ],
@@ -436,7 +470,7 @@ export function ViajesPage({
                           item.destination ?? "—",
                           item.purpose ?? "—",
                           item.items ?? "—",
-                          formatClp(item.totalCost),
+                          formatClpCurrency(item.totalCost),
                           item.fundedBy ?? "Sin informar",
                         ]),
                       },
@@ -510,7 +544,7 @@ export function ViajesPage({
                     <div>
                       <dt className="font-mono uppercase text-muted-foreground">Costo y tipo</dt>
                       <dd className="mt-1 font-mono font-semibold text-foreground">
-                        {formatClp(selected.totalCost)}
+                        {formatClpCurrency(selected.totalCost)}
                       </dd>
                       <dd className="text-muted-foreground">{selected.type ?? "Sin clasificar"}</dd>
                     </div>

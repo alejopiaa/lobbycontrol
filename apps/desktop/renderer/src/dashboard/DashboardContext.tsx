@@ -77,20 +77,30 @@ export function DashboardProvider({
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const catalogPromiseRef = useRef<Promise<void> | null>(null);
+  const summaryVersionRef = useRef(0);
+  const catalogVersionRef = useRef(0);
 
   const reload = useCallback(async () => {
+    const summaryVersion = ++summaryVersionRef.current;
+    catalogVersionRef.current += 1;
     setLoading(true);
     setError(null);
     setFilterCatalog(null);
     setCatalogError(null);
+    setCatalogLoading(false);
     catalogPromiseRef.current = null;
     try {
-      setSummary(await service.loadSummary());
+      const nextSummary = await service.loadSummary();
+      if (summaryVersionRef.current !== summaryVersion) return;
+      setSummary(nextSummary);
     } catch (caught) {
+      if (summaryVersionRef.current !== summaryVersion) return;
       setSummary(null);
       setError(publicFailure(caught));
     } finally {
-      setLoading(false);
+      if (summaryVersionRef.current === summaryVersion) {
+        setLoading(false);
+      }
     }
   }, [service]);
 
@@ -106,6 +116,8 @@ export function DashboardProvider({
   );
 
   const syncFilterCatalog = useCallback((items: readonly SujetoPasivoCatalogItem[]) => {
+    catalogVersionRef.current += 1;
+    catalogPromiseRef.current = null;
     setFilterCatalog(items);
     setCatalogError(null);
     setCatalogLoading(false);
@@ -116,14 +128,17 @@ export function DashboardProvider({
     // Reutiliza la promesa en vuelo para evitar solicitudes duplicadas desde múltiples filtros simultáneos.
     if (catalogPromiseRef.current) return catalogPromiseRef.current;
 
+    const catalogVersion = catalogVersionRef.current;
     setCatalogLoading(true);
     setCatalogError(null);
     const task = service
       .loadCatalog()
       .then((res) => {
+        if (catalogVersionRef.current !== catalogVersion) return;
         setFilterCatalog(res.items);
       })
       .catch((caught) => {
+        if (catalogVersionRef.current !== catalogVersion) return;
         const message =
           caught instanceof Error && caught.message
             ? caught.message
@@ -131,8 +146,10 @@ export function DashboardProvider({
         setCatalogError(message);
       })
       .finally(() => {
-        setCatalogLoading(false);
-        catalogPromiseRef.current = null;
+        if (catalogVersionRef.current === catalogVersion) {
+          setCatalogLoading(false);
+          catalogPromiseRef.current = null;
+        }
       });
     catalogPromiseRef.current = task;
     return task;

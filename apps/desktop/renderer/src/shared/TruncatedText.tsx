@@ -33,9 +33,7 @@ export function TruncatedText({ text, fallback = "—", className }: TruncatedTe
   return (
     <Tooltip delayDuration={200}>
       <TooltipTrigger asChild>
-        <div className={className} title={tooltipText}>
-          {normalized}
-        </div>
+        <div className={className}>{normalized}</div>
       </TooltipTrigger>
       <TooltipContent className="max-w-md whitespace-normal break-words text-xs leading-relaxed">
         {tooltipText}

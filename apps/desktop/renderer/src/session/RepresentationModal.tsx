@@ -34,10 +34,12 @@ export function RepresentationModal({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const { logout, representations, session, switchRepresentation } = useSession();
+  const { error, logout, representations, session, switchRepresentation } = useSession();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
+  const [switching, setSwitching] = useState(false);
+  const [showError, setShowError] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const currentValue = session?.representation?.rut ?? "";
@@ -48,6 +50,8 @@ export function RepresentationModal({
     if (!open) return;
     const timer = window.setTimeout(() => {
       setSearch("");
+      setSwitching(false);
+      setShowError(false);
       searchInputRef.current?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
@@ -96,8 +100,16 @@ export function RepresentationModal({
   );
 
   const handleSelectRut = (nextRut: string) => {
+    if (switching) return;
     const target = representations.find((item) => item.rut === nextRut) ?? null;
-    void switchRepresentation(target).then(() => {
+    setSwitching(true);
+    setShowError(false);
+    void switchRepresentation(target).then((switched) => {
+      setSwitching(false);
+      if (!switched) {
+        setShowError(true);
+        return;
+      }
       // Abandona rutas globales antes de quedar bloqueado por permisos al asumir una representación específica.
       if (target && ADMIN_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
         void navigate("/");
@@ -158,6 +170,14 @@ export function RepresentationModal({
       </div>
 
       <div className="space-y-3">
+        {showError && error ? (
+          <div
+            className="rounded border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger-strong"
+            role="alert"
+          >
+            {error.message}
+          </div>
+        ) : null}
         <div className="flex items-center justify-between gap-2">
           <label
             className="text-sm font-semibold text-foreground"
@@ -183,6 +203,7 @@ export function RepresentationModal({
             </div>
             <Button
               className="shrink-0 whitespace-nowrap"
+              disabled={switching}
               onClick={() => handleSelectRut("")}
               size="sm"
               variant="secondary"
@@ -232,7 +253,9 @@ export function RepresentationModal({
             <div className="h-60 divide-y divide-border overflow-y-auto rounded-md border border-border">
               {normalizedTerms.length === 0 ? (
                 <button
-                  className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
+                  aria-pressed={!currentValue}
+                  className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none disabled:opacity-50"
+                  disabled={switching}
                   onClick={() => handleSelectRut("")}
                   type="button"
                 >
@@ -258,7 +281,9 @@ export function RepresentationModal({
                   const selected = currentValue === item.rut;
                   return (
                     <button
-                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
+                      aria-pressed={selected}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none disabled:opacity-50"
+                      disabled={switching}
                       key={item.rut}
                       onClick={() => handleSelectRut(item.rut)}
                       type="button"

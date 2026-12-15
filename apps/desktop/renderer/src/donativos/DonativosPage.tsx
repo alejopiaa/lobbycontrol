@@ -24,13 +24,14 @@ import {
   type FilterTokenDef,
 } from "@lobbycontrol/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useSession } from "../session/SessionContext";
 import {
   collectFilteredRows,
   describeActiveFilterTokens,
   joinCellLines,
 } from "../shared/export-helpers";
-import { formatShortDate } from "../shared/status-semantics";
+import { formatLocalIsoDate, formatShortDate } from "../shared/status-semantics";
 import { TruncatedText } from "../shared/TruncatedText";
 import { useDelayedLoading } from "../shared/use-delayed-loading";
 import { useInspectorNavigation } from "../shared/use-inspector-navigation";
@@ -88,16 +89,47 @@ export function DonativosPage({
   readonly service?: DonativosApplicationService | undefined;
 }) {
   const { session } = useSession();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlSujetoPasivoParam = searchParams.get("sujetoPasivo") ?? "";
   const service = useMemo(() => suppliedService ?? defaultService(), [suppliedService]);
   const { page, pageSize, resetPage, setPage } = usePagination(10);
   const { exporting, exportModal, openExcelExport, openPdfExport } = useTableExport();
 
+  const [initialSeed] = useState<Partial<DonativosFilterState>>(() =>
+    urlSujetoPasivoParam ? { ...EMPTY_DONATIVO_FILTERS, sujetoPasivo: urlSujetoPasivoParam } : {},
+  );
+
   const { clearAll, debouncedFilters, filters, patchFilters, setFilter } =
     useQueryFilters<DonativosFilterState>({
       initialFilters: EMPTY_DONATIVO_FILTERS,
+      storageKey: "donativos",
+      seedFilters: initialSeed,
       debounceKeys: ["search", "type"],
       onFiltersResetPage: resetPage,
     });
+
+  const lastAppliedDeepLink = useRef(urlSujetoPasivoParam);
+
+  useEffect(() => {
+    if (urlSujetoPasivoParam === "" || urlSujetoPasivoParam === lastAppliedDeepLink.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      lastAppliedDeepLink.current = urlSujetoPasivoParam;
+      patchFilters({ ...EMPTY_DONATIVO_FILTERS, sujetoPasivo: urlSujetoPasivoParam });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [patchFilters, urlSujetoPasivoParam]);
+
+  const handleClearAll = useCallback(() => {
+    clearAll();
+    lastAppliedDeepLink.current = "";
+    if (searchParams.has("sujetoPasivo")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("sujetoPasivo");
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [clearAll, searchParams, setSearchParams]);
 
   const [result, setResult] = useState<DonativoListPage | null>(null);
   const [selected, setSelected] = useState<DonativoListItem | null>(null);
@@ -147,10 +179,16 @@ export function DonativosPage({
     setError(null);
     try {
       const next = await service.list(query);
-      if (requestVersion.current === version) setResult(next);
+      if (requestVersion.current === version) {
+        setResult(next);
+        setSelected((prev) =>
+          prev && next.items.some((item) => item.id === prev.id) ? prev : null,
+        );
+      }
     } catch (caught) {
       if (requestVersion.current === version) {
         setResult(null);
+        setSelected(null);
         setError(publicFailure(caught));
       }
     } finally {
@@ -161,7 +199,9 @@ export function DonativosPage({
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
-      if (active) void load();
+      if (!active) return;
+      setSelected(null);
+      void load();
     });
     return () => {
       active = false;
@@ -226,6 +266,8 @@ export function DonativosPage({
     ];
   }, [result]);
 
+  const hasDetail = Boolean(selected);
+
   const columns = useMemo<ReadonlyArray<EditorialColumnDef<DonativoListItem>>>(
     () => [
       {
@@ -250,7 +292,7 @@ export function DonativosPage({
       {
         id: "sujetoPasivo",
         header: "Sujeto Pasivo / Cargo",
-        widthClass: "w-48",
+        widthClass: !hasDetail ? "w-48" : "w-40",
         renderCell: (row) => (
           <div className="min-w-0 space-y-1">
             <TruncatedText
@@ -264,7 +306,7 @@ export function DonativosPage({
       {
         id: "source",
         header: "Procedencia",
-        widthClass: "w-44",
+        widthClass: !hasDetail ? "w-44" : "hidden xl:table-cell xl:w-40",
         renderCell: (row) => (
           <TruncatedText className="truncate font-medium text-foreground" text={row.source} />
         ),
@@ -279,11 +321,11 @@ export function DonativosPage({
       {
         id: "type",
         header: "Tipo",
-        widthClass: "w-28",
+        widthClass: "w-36",
         renderCell: (row) => <StatusIndicator label={row.type ?? "Donativo"} tone="info" />,
       },
     ],
-    [],
+    [hasDetail],
   );
 
   const inspectorNav = useInspectorNavigation(
@@ -306,7 +348,7 @@ export function DonativosPage({
         <UniversalFilterBar
           countLabel="donativos"
           exportDisabled={exporting || !result?.items.length}
-          onClearAll={clearAll}
+          onClearAll={handleClearAll}
           onSearchChange={(val) => setFilter("search", val)}
           searchPlaceholder="Descripción, Procedencia u Ocasión..."
           searchValue={filters.search}
@@ -392,7 +434,7 @@ export function DonativosPage({
                       ? `Representación activa: ${session.representation.name}`
                       : "Consolidado general",
                     reportCode: null,
-                    generatedAt: new Date().toISOString().slice(0, 10),
+                    generatedAt: formatLocalIsoDate(),
                     summary: [
                       { label: "Registros exportados", value: String(exportedItems.length) },
                       {

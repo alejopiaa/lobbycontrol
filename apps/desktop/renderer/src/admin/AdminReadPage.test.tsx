@@ -123,11 +123,7 @@ const result: AdminReadResult = {
       integrity: "ok",
       foreignKeys: "ok",
       tableCount: 3,
-      tables: [
-        "alertas_gestionadas",
-        "configuracion_local",
-        "local_database_sync",
-      ],
+      tables: ["alertas_gestionadas", "configuracion_local", "local_database_sync"],
     },
   ],
   inspector: {
@@ -152,11 +148,7 @@ const result: AdminReadResult = {
         "configuracion",
         "historial_sincronizaciones",
       ],
-      local: [
-        "alertas_gestionadas",
-        "configuracion_local",
-        "local_database_sync",
-      ],
+      local: ["alertas_gestionadas", "configuracion_local", "local_database_sync"],
     },
     columns: ["id_solicitud", "folio", "estado"],
     rows: [{ id_solicitud: "SOL-1", folio: "AU0022-1", estado: "Aceptada" }],
@@ -330,6 +322,11 @@ describe("consultas administrativas", () => {
     expect(await screen.findByRole("complementary", { name: /Evento ERR-AUTH-01/i })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Cerrar panel" }));
     expect(screen.queryByRole("complementary", { name: /Evento ERR-AUTH-01/i })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: /Sincronizaciones/i }));
+    expect(screen.getAllByText("Gen #4").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Descarga")).toBeVisible();
+    expect(screen.getByText("Confirmado")).toBeVisible();
     expect(
       (await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations,
     ).toEqual([]);

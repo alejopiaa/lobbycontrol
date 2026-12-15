@@ -9,6 +9,8 @@ import { FileDown, Headphones, Link2, Mail, Minus, Plus, RotateCcw, Save, X } fr
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useSession } from "../session/SessionContext";
 import { sanitizePdfDocumentModel } from "../shared/export-helpers";
+import { formatLocalDateTime, formatLocalIsoDate } from "../shared/status-semantics";
+import { buildNormalizedEmailDraftInput } from "./email-draft";
 
 const quickTicketSchema = z.object({
   occurredAt: z.string().trim().min(4, "Ingresa fecha y hora."),
@@ -40,12 +42,6 @@ const STATUS_LABELS: Readonly<Record<string, string>> = {
   pendiente: "Pendiente",
 };
 
-function nowLocalDateTime(): string {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-}
-
 function formatSubtitleDate(date: Date): string {
   return new Intl.DateTimeFormat("es-CL", {
     weekday: "short",
@@ -67,7 +63,7 @@ function normalizeSearch(value: string): string {
 
 function buildDefaultValues(defaultCategory = ""): QuickTicketValues {
   return {
-    occurredAt: nowLocalDateTime(),
+    occurredAt: formatLocalDateTime(),
     channel: "telefono",
     category: defaultCategory,
     lobbyFolio: "",
@@ -110,12 +106,17 @@ export function QuickHelpdeskDrawer({
   const [showSubjectSuggestions, setShowSubjectSuggestions] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [exportingAction, setExportingAction] = useState<"eml" | "pdf" | null>(null);
-  const [openedAt] = useState(() => new Date());
+  const [openedAt, setOpenedAt] = useState(() => new Date());
+  const [contactHighlightIndex, setContactHighlightIndex] = useState(-1);
+  const [subjectHighlightIndex, setSubjectHighlightIndex] = useState(-1);
   // Mantiene el nodo montado durante la transición de salida antes de desmontar al cerrar.
   const [rendered, setRendered] = useState(open);
 
   const asideRef = useRef<HTMLElement | null>(null);
   const requesterInputRef = useRef<HTMLInputElement | null>(null);
+  const prevOpenRef = useRef(false);
+  const contactBlurTimerRef = useRef<number | null>(null);
+  const subjectBlurTimerRef = useRef<number | null>(null);
   const firstCategory = categories[0]?.name ?? "";
 
   if (open && !rendered) {
@@ -170,8 +171,38 @@ export function QuickHelpdeskDrawer({
   );
 
   useEffect(() => {
+    return () => {
+      if (contactBlurTimerRef.current !== null) window.clearTimeout(contactBlurTimerRef.current);
+      if (subjectBlurTimerRef.current !== null) window.clearTimeout(subjectBlurTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     onDraftStateChange?.(hasDraft);
   }, [hasDraft, onDraftStateChange]);
+
+  const hasDraftRef = useRef(hasDraft);
+  const savedTicketRef = useRef(savedTicket);
+  useEffect(() => {
+    hasDraftRef.current = hasDraft;
+    savedTicketRef.current = savedTicket;
+  }, [hasDraft, savedTicket]);
+
+  useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active || hasDraftRef.current || savedTicketRef.current) return;
+      // Actualiza fecha/hora inicial solo si el cajón abre limpio para preservar borradores pausados.
+      setOpenedAt(new Date());
+      form.setValue("occurredAt", formatLocalDateTime(), { shouldDirty: false });
+    });
+    return () => {
+      active = false;
+    };
+  }, [form, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -247,8 +278,11 @@ export function QuickHelpdeskDrawer({
     (focusRequester: boolean) => {
       setContactId(null);
       setSavedTicket(null);
+      setOpenedAt(new Date());
       setShowContactSuggestions(false);
       setShowSubjectSuggestions(false);
+      setContactHighlightIndex(-1);
+      setSubjectHighlightIndex(-1);
       form.reset(buildDefaultValues(firstCategory));
       if (focusRequester) {
         window.setTimeout(() => requesterInputRef.current?.focus(), 0);
@@ -266,11 +300,13 @@ export function QuickHelpdeskDrawer({
     form.setValue("email", contact.email ?? "");
     form.setValue("phone", contact.phone ?? "");
     setShowContactSuggestions(false);
+    setContactHighlightIndex(-1);
   };
 
   const handleSelectSubject = (subjectName: string) => {
     form.setValue("represented", subjectName);
     setShowSubjectSuggestions(false);
+    setSubjectHighlightIndex(-1);
   };
 
   const handleSubmit = form.handleSubmit(async (values) => {
@@ -326,24 +362,20 @@ export function QuickHelpdeskDrawer({
       notify.error("Ingresa al menos solicitante y motivo para generar el borrador.");
       return;
     }
-    const candidateEmail = emailValue.trim();
-    const toEmail =
-      candidateEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidateEmail)
-        ? candidateEmail
-        : "soporte@maipu.cl";
     const ticketCode = savedTicket?.code ?? "AST-BORRADOR";
     setExportingAction("eml");
     try {
-      const res = await window.lobbyControl.desktop.openEmailDraft({
-        to: toEmail,
-        subject: `Asistencia ${ticketCode} — ${cleanCategory}`,
-        ticketCode,
-        requesterName: cleanName,
-        category: cleanCategory,
-        status: statusValue,
-        reason: cleanReason,
-        solution: solutionValue.trim() || null,
-      });
+      const res = await window.lobbyControl.desktop.openEmailDraft(
+        buildNormalizedEmailDraftInput({
+          to: emailValue,
+          ticketCode,
+          requesterName: cleanName,
+          category: cleanCategory,
+          status: statusValue,
+          reason: cleanReason,
+          solution: solutionValue,
+        }),
+      );
       if (!res.ok) {
         notify.error(res.error.message);
         return;
@@ -367,6 +399,7 @@ export function QuickHelpdeskDrawer({
     const ticketCode = savedTicket?.code ?? "AST-BORRADOR";
     const defaultName = `ficha_${ticketCode.replace(/[^A-Za-z0-9-_]/g, "_")}.pdf`;
     setExportingAction("pdf");
+    let grantId: string | null = null;
     try {
       const target = await window.lobbyControl.desktop.selectSaveTarget({
         purpose: "pdf-report",
@@ -377,18 +410,19 @@ export function QuickHelpdeskDrawer({
         return;
       }
       if (target.data.cancelled || !target.data.grantId) return;
+      grantId = target.data.grantId;
 
       const generated = await window.lobbyControl.desktop.generatePdf({
         targetMode: "single-file",
-        grantId: target.data.grantId,
+        grantId,
         documentModel: sanitizePdfDocumentModel({
           title: `Ficha de Asistencia Técnica — ${ticketCode}`,
           subtitle: "Registro de atención — Mesa de Ayuda Ley del Lobby",
           reportCode: ticketCode,
-          generatedAt: new Date().toISOString().slice(0, 10),
+          generatedAt: formatLocalIsoDate(),
           summary: [
             { label: "Código", value: ticketCode },
-            { label: "Fecha y hora", value: occurredAtValue || nowLocalDateTime() },
+            { label: "Fecha y hora", value: occurredAtValue || formatLocalDateTime() },
             { label: "Canal", value: CHANNEL_LABELS[channelValue] ?? channelValue },
             { label: "Estado", value: STATUS_LABELS[statusValue] ?? statusValue },
             { label: "Solicitante", value: cleanName },
@@ -427,17 +461,23 @@ export function QuickHelpdeskDrawer({
     } catch {
       notify.error("No fue posible generar la ficha PDF.");
     } finally {
+      if (grantId) {
+        await window.lobbyControl?.desktop?.releaseFileGrant?.(grantId).catch(() => undefined);
+      }
       setExportingAction(null);
     }
   };
 
   const handlePanelKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") {
+      event.preventDefault();
       if (showContactSuggestions || showSubjectSuggestions) {
         // Cierra primero los desplegables internos evitando que Escape cierre el cajón completo.
         event.stopPropagation();
         setShowContactSuggestions(false);
         setShowSubjectSuggestions(false);
+        setContactHighlightIndex(-1);
+        setSubjectHighlightIndex(-1);
         return;
       }
       onOpenChange(false);
@@ -452,6 +492,7 @@ export function QuickHelpdeskDrawer({
   if (!rendered) return null;
 
   const requesterRegister = form.register("requesterName");
+  const representedRegister = form.register("represented");
   const canGenerateOutputs =
     requesterNameValue.trim().length > 0 && inquiryValue.trim().length > 0 && !submitting;
 
@@ -580,6 +621,11 @@ export function QuickHelpdeskDrawer({
               </datalist>
             </label>
           </div>
+          {form.formState.errors.occurredAt?.message ? (
+            <p className="text-xs text-danger" role="alert">
+              {form.formState.errors.occurredAt.message}
+            </p>
+          ) : null}
           {form.formState.errors.category?.message ? (
             <p className="text-xs text-danger" role="alert">
               {form.formState.errors.category.message}
@@ -621,15 +667,41 @@ export function QuickHelpdeskDrawer({
               id="quick-hd-requester"
               placeholder="Buscar contacto existente o escribir nuevo..."
               {...requesterRegister}
-              onBlur={() => {
-                window.setTimeout(() => setShowContactSuggestions(false), 150);
+              onBlur={(event) => {
+                void requesterRegister.onBlur(event);
+                if (contactBlurTimerRef.current !== null) {
+                  window.clearTimeout(contactBlurTimerRef.current);
+                }
+                contactBlurTimerRef.current = window.setTimeout(() => {
+                  setShowContactSuggestions(false);
+                  setContactHighlightIndex(-1);
+                }, 150);
               }}
               onChange={(event) => {
                 void requesterRegister.onChange(event);
                 setContactId(null);
                 setShowContactSuggestions(true);
+                setContactHighlightIndex(-1);
               }}
               onFocus={() => setShowContactSuggestions(true)}
+              onKeyDown={(event) => {
+                if (!showContactSuggestions || contactMatches.length === 0) return;
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setContactHighlightIndex((prev) => (prev + 1) % contactMatches.length);
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setContactHighlightIndex((prev) =>
+                    prev <= 0 ? contactMatches.length - 1 : prev - 1,
+                  );
+                } else if (event.key === "Enter" && contactHighlightIndex >= 0) {
+                  const chosen = contactMatches[contactHighlightIndex];
+                  if (chosen) {
+                    event.preventDefault();
+                    handleSelectContact(chosen);
+                  }
+                }
+              }}
               ref={(element: HTMLInputElement | null) => {
                 requesterRegister.ref(element);
                 requesterInputRef.current = element;
@@ -641,10 +713,12 @@ export function QuickHelpdeskDrawer({
                 className="lc-dropdown-enter absolute left-0 right-0 top-full z-[var(--layer-popover)] mt-1 max-h-44 overflow-y-auto rounded-lg border border-border bg-surface shadow-lg"
                 role="listbox"
               >
-                {contactMatches.map((contact) => (
+                {contactMatches.map((contact, idx) => (
                   <button
-                    aria-selected={contactId === contact.id}
-                    className="flex w-full items-center justify-between gap-2 border-b border-border/60 px-2.5 py-1.5 text-left text-xs last:border-b-0 hover:bg-muted"
+                    aria-selected={contactId === contact.id || contactHighlightIndex === idx}
+                    className={`flex w-full items-center justify-between gap-2 border-b border-border/60 px-2.5 py-1.5 text-left text-xs last:border-b-0 hover:bg-muted ${
+                      contactHighlightIndex === idx ? "bg-muted" : ""
+                    }`}
                     key={contact.id}
                     onMouseDown={(event) => {
                       event.preventDefault();
@@ -737,11 +811,41 @@ export function QuickHelpdeskDrawer({
                 className="h-8 pr-7 text-xs"
                 id="quick-hd-represented"
                 placeholder="Buscar sujeto pasivo..."
-                {...form.register("represented")}
-                onBlur={() => {
-                  window.setTimeout(() => setShowSubjectSuggestions(false), 150);
+                {...representedRegister}
+                onBlur={(event) => {
+                  void representedRegister.onBlur(event);
+                  if (subjectBlurTimerRef.current !== null) {
+                    window.clearTimeout(subjectBlurTimerRef.current);
+                  }
+                  subjectBlurTimerRef.current = window.setTimeout(() => {
+                    setShowSubjectSuggestions(false);
+                    setSubjectHighlightIndex(-1);
+                  }, 150);
+                }}
+                onChange={(event) => {
+                  void representedRegister.onChange(event);
+                  setShowSubjectSuggestions(true);
+                  setSubjectHighlightIndex(-1);
                 }}
                 onFocus={() => setShowSubjectSuggestions(true)}
+                onKeyDown={(event) => {
+                  if (!showSubjectSuggestions || subjectMatches.length === 0) return;
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setSubjectHighlightIndex((prev) => (prev + 1) % subjectMatches.length);
+                  } else if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setSubjectHighlightIndex((prev) =>
+                      prev <= 0 ? subjectMatches.length - 1 : prev - 1,
+                    );
+                  } else if (event.key === "Enter" && subjectHighlightIndex >= 0) {
+                    const chosen = subjectMatches[subjectHighlightIndex];
+                    if (chosen) {
+                      event.preventDefault();
+                      handleSelectSubject(chosen.name);
+                    }
+                  }
+                }}
               />
               {representedValue ? (
                 <button
@@ -759,10 +863,14 @@ export function QuickHelpdeskDrawer({
                 className="lc-dropdown-enter absolute left-0 right-0 top-full z-[var(--layer-popover)] mt-1 max-h-40 overflow-y-auto rounded-lg border border-border bg-surface shadow-lg"
                 role="listbox"
               >
-                {subjectMatches.map((subject) => (
+                {subjectMatches.map((subject, idx) => (
                   <button
-                    aria-selected={representedValue === subject.name}
-                    className="flex w-full items-center justify-between gap-2 border-b border-border/60 px-2.5 py-1.5 text-left text-xs last:border-b-0 hover:bg-muted"
+                    aria-selected={
+                      representedValue === subject.name || subjectHighlightIndex === idx
+                    }
+                    className={`flex w-full items-center justify-between gap-2 border-b border-border/60 px-2.5 py-1.5 text-left text-xs last:border-b-0 hover:bg-muted ${
+                      subjectHighlightIndex === idx ? "bg-muted" : ""
+                    }`}
                     key={subject.rut}
                     onMouseDown={(event) => {
                       event.preventDefault();

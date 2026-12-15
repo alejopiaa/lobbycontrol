@@ -1,10 +1,14 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { DashboardApplicationService } from "@lobbycontrol/application";
-import type { DashboardAnalytics, SessionView } from "@lobbycontrol/contracts";
+import type {
+  DashboardAnalytics,
+  DashboardAnalyticsInput,
+  SessionView,
+} from "@lobbycontrol/contracts";
 import { DashboardProvider } from "../dashboard/DashboardContext";
 import { SessionGate } from "../session/SessionGate";
 import { SessionProvider } from "../session/SessionContext";
@@ -164,13 +168,17 @@ function renderApp(
 }
 
 describe("shell React autenticado", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
   it("restaura la sesión y renderiza la ruta inicial", async () => {
     const user = userEvent.setup();
     renderApp("/");
 
     expect(await screen.findByRole("heading", { name: "Escritorio" })).toBeVisible();
     expect(screen.getByRole("navigation", { name: "Navegación principal" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Cerrar sesión" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Perfil y cuenta" })).toBeVisible();
     expect(await screen.findByRole("heading", { name: "Gestión pendiente" })).toBeVisible();
     expect(screen.getByText("2d rest.")).toBeVisible();
     expect(screen.getByText("F-101")).toBeVisible();
@@ -293,6 +301,7 @@ describe("shell React autenticado", () => {
     const user = userEvent.setup();
     renderApp("/");
 
+    await user.click(await screen.findByRole("button", { name: "Perfil y cuenta" }));
     await user.click(await screen.findByRole("button", { name: "Cerrar sesión" }));
 
     expect(await screen.findByRole("button", { name: "Continuar con Microsoft" })).toBeVisible();
@@ -315,6 +324,7 @@ describe("shell React autenticado", () => {
       }),
     );
 
+    await user.click(await screen.findByRole("button", { name: "Perfil y cuenta" }));
     await user.click(await screen.findByRole("button", { name: "Cambiar perfil" }));
     expect(await screen.findByRole("heading", { name: "Perfil y Representación" })).toBeVisible();
 
@@ -422,7 +432,8 @@ describe("shell React autenticado", () => {
     expect(screen.getByRole("button", { name: /asistencia técnica rápida/i })).toBeVisible();
     expect(screen.queryByText(/Modo asistencia · Viendo como Sujeto Pasivo/i)).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Cambiar perfil" }));
+    await user.click(screen.getByRole("button", { name: "Perfil y cuenta" }));
+    await user.click(await screen.findByRole("button", { name: "Cambiar perfil" }));
     const searchInput = await screen.findByRole("textbox", {
       name: "Buscar sujeto pasivo por nombre o RUT",
     });
@@ -437,11 +448,53 @@ describe("shell React autenticado", () => {
     expect(within(nav).queryByRole("link", { name: "Administración" })).toBeNull();
     expect(screen.queryByRole("button", { name: /asistencia técnica rápida/i })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Cambiar perfil" }));
-    await user.click(await screen.findByRole("button", { name: "Volver a vista global" }));
+    await user.click(screen.getByRole("button", { name: "Volver a Global" }));
 
     expect(await within(nav).findByRole("link", { name: "Administración" })).toBeVisible();
     expect(screen.queryByText(/Modo asistencia · Viendo como Sujeto Pasivo/i)).toBeNull();
+  });
+
+  it("muestra el switch Solo vigentes activo por defecto solo en vista global de Administrador", async () => {
+    const user = userEvent.setup();
+    const observedInputs: DashboardAnalyticsInput[] = [];
+    const trackedDashboardService = new DashboardApplicationService({
+      summary: async () => ok(dashboardSummary),
+      analytics: async (input) => {
+        observedInputs.push(input);
+        return ok(dashboardAnalytics);
+      },
+      catalog: async () => ok({ items: dashboardAnalytics.filterCatalog ?? [] }),
+    });
+
+    const firstRender = renderApp(
+      "/",
+      testSessionService({
+        session: async () => ok({ ...testSession, role: "Administrador", representation: null }),
+      }),
+      trackedDashboardService,
+    );
+
+    const toggle = await screen.findByRole("switch", { name: "Solo vigentes" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(observedInputs.at(-1)?.validity).toBe("current"));
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => expect(observedInputs.at(-1)?.validity).toBe("all"));
+    firstRender.unmount();
+
+    observedInputs.length = 0;
+    renderApp(
+      "/",
+      testSessionService({
+        session: async () => ok({ ...testSession, role: "Sujeto Pasivo", representation: null }),
+      }),
+      trackedDashboardService,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Gestión pendiente" })).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Solo vigentes" })).toBeNull();
+    await waitFor(() => expect(observedInputs.at(-1)?.validity).toBe("all"));
   });
 
   it("no presenta violaciones automáticas en el resumen", async () => {

@@ -89,7 +89,7 @@ export function RouteErrorFallback({
           <summary className="cursor-pointer font-mono select-none hover:text-foreground">
             Detalle técnico
           </summary>
-          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-foreground">
+          <pre className="mt-2 overflow-x-hidden whitespace-pre-wrap break-words font-mono text-xs text-foreground">
             {info.detail}
           </pre>
         </details>

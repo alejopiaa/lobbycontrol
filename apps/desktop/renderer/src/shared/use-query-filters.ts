@@ -4,6 +4,8 @@ import { useSearchParams } from "react-router-dom";
 /** Opciones de configuración para {@link useQueryFilters}. */
 export interface UseQueryFiltersOptions<TFilters extends Record<string, string>> {
   readonly initialFilters: TFilters;
+  /** Clave única opcional para recordar los filtros en `sessionStorage` durante la sesión. */
+  readonly storageKey?: string | undefined;
   /** Valores iniciales opcionales que sobrescriben `initialFilters` antes de leer la URL. */
   readonly seedFilters?: Partial<TFilters> | undefined;
   /** Mapa clave-de-filtro a nombre de parámetro en `URLSearchParams` para sincronización bidireccional. */
@@ -40,20 +42,70 @@ export interface UseQueryFiltersResult<TFilters extends Record<string, string>> 
  * });
  * ```
  */
+const EMPTY_DEBOUNCE_KEYS: readonly string[] = [];
+const FILTER_STORAGE_PREFIX = "lobbycontrol:filters:";
+
+/** Elimina todos los filtros tabulares recordados en `sessionStorage` para la sesión actual. */
+export function clearPersistedQueryFilters(): void {
+  try {
+    if (typeof window === "undefined" || !window.sessionStorage) return;
+    const keysToRemove: string[] = [];
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index);
+      if (key?.startsWith(FILTER_STORAGE_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignora restricciones de almacenamiento de sesión.
+  }
+}
+
+function readStoredFilters<TFilters extends Record<string, string>>(
+  storageKey: string | undefined,
+  initialFilters: TFilters,
+): Partial<TFilters> | null {
+  if (!storageKey || typeof window === "undefined" || !window.sessionStorage) return null;
+  try {
+    const raw = window.sessionStorage.getItem(`${FILTER_STORAGE_PREFIX}${storageKey}`);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    const result: Record<string, string> = {};
+    for (const key of Object.keys(initialFilters)) {
+      const candidate = (parsed as Record<string, unknown>)[key];
+      if (typeof candidate === "string") {
+        result[key] = candidate;
+      }
+    }
+    return result as Partial<TFilters>;
+  } catch {
+    return null;
+  }
+}
+
 export function useQueryFilters<TFilters extends Record<string, string>>({
-  debounceKeys = [],
+  debounceKeys = EMPTY_DEBOUNCE_KEYS,
   debounceMs = 300,
   initialFilters,
   onFiltersResetPage,
   seedFilters,
+  storageKey,
   urlParamKeys,
 }: UseQueryFiltersOptions<TFilters>): UseQueryFiltersResult<TFilters> {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const resolvedInitial = useMemo(() => {
-    const base = seedFilters ? ({ ...initialFilters, ...seedFilters } as TFilters) : initialFilters;
-    if (!urlParamKeys) return base;
-    const next = { ...base };
+    const stored = readStoredFilters(storageKey, initialFilters);
+    const next = {
+      ...initialFilters,
+      ...(stored ?? {}),
+      ...(seedFilters ?? {}),
+    } as TFilters;
+    if (!urlParamKeys) return next;
     for (const [filterKey, paramName] of Object.entries(urlParamKeys)) {
       if (!paramName) continue;
       const paramVal = searchParams.get(paramName);
@@ -62,14 +114,19 @@ export function useQueryFilters<TFilters extends Record<string, string>>({
       }
     }
     return next;
-    // Only seed from URL on initial mount or explicit key mapping changes.
+    // Only seed from storage/URL on initial mount or explicit key mapping changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialFilters]);
+  }, [initialFilters, storageKey]);
 
   const [filters, setFilters] = useState<TFilters>(resolvedInitial);
   const [debouncedFilters, setDebouncedFilters] = useState<TFilters>(resolvedInitial);
+  const filtersRef = useRef<TFilters>(resolvedInitial);
   const debounceTimerRef = useRef<number | null>(null);
-  const debounceSet = useMemo(() => new Set<string>(debounceKeys), [debounceKeys]);
+  const debounceKeysKey = debounceKeys.join("\0");
+  const debounceSet = useMemo(
+    () => new Set<string>(debounceKeysKey ? debounceKeysKey.split("\0") : []),
+    [debounceKeysKey],
+  );
 
   const syncUrlParams = useCallback(
     (nextState: TFilters) => {
@@ -96,11 +153,33 @@ export function useQueryFilters<TFilters extends Record<string, string>>({
     [initialFilters, searchParams, setSearchParams, urlParamKeys],
   );
 
+  const persistFilters = useCallback(
+    (nextState: TFilters) => {
+      if (!storageKey || typeof window === "undefined" || !window.sessionStorage) return;
+      try {
+        const hasChanges = Object.keys(initialFilters).some(
+          (key) => (nextState[key] ?? "") !== (initialFilters[key] ?? ""),
+        );
+        const fullKey = `${FILTER_STORAGE_PREFIX}${storageKey}`;
+        if (!hasChanges) {
+          window.sessionStorage.removeItem(fullKey);
+        } else {
+          window.sessionStorage.setItem(fullKey, JSON.stringify(nextState));
+        }
+      } catch {
+        // Ignora restricciones de almacenamiento de sesión.
+      }
+    },
+    [initialFilters, storageKey],
+  );
+
   const commitFilters = useCallback(
     (next: TFilters, shouldDebounce: boolean) => {
+      filtersRef.current = next;
       setFilters(next);
       onFiltersResetPage?.();
       syncUrlParams(next);
+      persistFilters(next);
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -113,7 +192,7 @@ export function useQueryFilters<TFilters extends Record<string, string>>({
         setDebouncedFilters(next);
       }
     },
-    [debounceMs, onFiltersResetPage, syncUrlParams],
+    [debounceMs, onFiltersResetPage, persistFilters, syncUrlParams],
   );
 
   useEffect(() => {
@@ -126,19 +205,19 @@ export function useQueryFilters<TFilters extends Record<string, string>>({
 
   const setFilter = useCallback(
     <K extends keyof TFilters & string>(key: K, value: TFilters[K]) => {
-      const next = { ...filters, [key]: value };
+      const next = { ...filtersRef.current, [key]: value };
       commitFilters(next, debounceSet.has(key));
     },
-    [commitFilters, debounceSet, filters],
+    [commitFilters, debounceSet],
   );
 
   const patchFilters = useCallback(
     (patch: Partial<TFilters>) => {
-      const next = { ...filters, ...patch } as TFilters;
-      const anyDebounced = Object.keys(patch).some((k) => debounceSet.has(k));
-      commitFilters(next, anyDebounced);
+      const next = { ...filtersRef.current, ...patch } as TFilters;
+      const hasDebounced = Object.keys(patch).some((k) => debounceSet.has(k));
+      commitFilters(next, hasDebounced);
     },
-    [commitFilters, debounceSet, filters],
+    [commitFilters, debounceSet],
   );
 
   const clearAll = useCallback(() => {
@@ -155,12 +234,15 @@ export function useQueryFilters<TFilters extends Record<string, string>>({
     return count;
   }, [filters, initialFilters]);
 
-  return {
-    filters,
-    debouncedFilters,
-    setFilter,
-    patchFilters,
-    clearAll,
-    activeCount,
-  };
+  return useMemo(
+    () => ({
+      filters,
+      debouncedFilters,
+      setFilter,
+      patchFilters,
+      clearAll,
+      activeCount,
+    }),
+    [activeCount, clearAll, debouncedFilters, filters, patchFilters, setFilter],
+  );
 }

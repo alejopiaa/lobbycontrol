@@ -4,8 +4,6 @@ import type {
   DashboardTodayHearing,
 } from "@lobbycontrol/contracts";
 import {
-  AccessibleBarChart,
-  AccessibleGroupedBarChart,
   Button,
   EmptyState,
   ErrorState,
@@ -32,7 +30,7 @@ import { useSession } from "../session/SessionContext";
 import { CopyableFolio } from "../shared/CopyableFolio";
 import { MateriaDetailBlock } from "../shared/MateriaDetailBlock";
 import {
-  computeHareNiemeyerPercentages,
+  formatPercentage,
   formatShortDate,
   formatShortDateTime,
   formatTimeLabel,
@@ -42,6 +40,7 @@ import {
 import { useDelayedLoading } from "../shared/use-delayed-loading";
 import { useQueryFilters } from "../shared/use-query-filters";
 import { useSubjectScopeFilters } from "../shared/use-subject-scope-filters";
+import { HomeAnalyticsPanel, type StatusShareItem } from "./HomeAnalyticsPanel";
 
 type HomeTab = "operacion" | "analitica";
 
@@ -219,12 +218,28 @@ export function HomePage() {
   const [analytics, setAnalytics] = useState<DashboardAnalytics | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const [operationOnlyCurrent, setOperationOnlyCurrent] = useState(true);
+  // El switch de vigentes aplica solo cuando el administrador opera sin delegación sobre toda la cartera.
+  const isAdminGlobal = session?.role === "Administrador" && !session.representation;
+  const validityQuerySuffix = isAdminGlobal && operationOnlyCurrent ? "&validity=vigentes" : "";
 
-  // Refresca el reloj local cada 30s para actualizar estado en vivo de las audiencias de hoy sin esperar IPC.
+  // Refresca el reloj local cada 30s solo en la pestaña operativa para actualizar audiencias en vivo.
   useEffect(() => {
+    if (activeTab !== "operacion") return;
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [activeTab]);
+
+  // Limpia el registro seleccionado al cambiar de representación o el switch de vigencia.
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setSelectedRecord(null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [operationOnlyCurrent, session?.representation?.rut]);
 
   const {
     clearAll: clearAnalyticsFilters,
@@ -232,6 +247,7 @@ export function HomePage() {
     patchFilters: patchAnalyticsFilters,
   } = useQueryFilters<AnalyticsFilterState>({
     initialFilters: INITIAL_ANALYTICS_FILTERS,
+    storageKey: "home-analytics",
   });
 
   const analyticsFilterTokens = useSubjectScopeFilters({
@@ -242,10 +258,12 @@ export function HomePage() {
     autoLoadCatalog: false,
   });
 
-  // Neutraliza los filtros de analítica en la pestaña operativa para mantener fijas las métricas del día.
+  // En operación el administrador global inicia filtrado a vigentes salvo que desactive el switch.
   const effValidity =
     activeTab === "operacion"
-      ? ("all" as const)
+      ? isAdminGlobal && operationOnlyCurrent
+        ? ("current" as const)
+        : ("all" as const)
       : analyticsFilters.validity === "vigentes"
         ? ("current" as const)
         : analyticsFilters.validity === "no_vigentes"
@@ -327,12 +345,11 @@ export function HomePage() {
     ).length;
     const upcomingHearingsCount = todayHearingsList.filter((hearing) => {
       const phase = resolveTodayHearingPhase(hearing.scheduledAt, now).phase;
-      return phase === "soon" || phase === "upcoming";
+      return phase === "soon" || phase === "upcoming" || phase === "scheduled";
     }).length;
-    const doneHearingsCount = Math.max(
-      0,
-      todayHearingsList.length - liveHearingsCount - upcomingHearingsCount,
-    );
+    const doneHearingsCount = todayHearingsList.filter(
+      (hearing) => resolveTodayHearingPhase(hearing.scheduledAt, now).phase === "done",
+    ).length;
 
     return [
       {
@@ -357,7 +374,8 @@ export function HomePage() {
               ]
             : undefined,
         tone: overduePending > 0 ? "danger" : "neutral",
-        onClick: () => navigate("/solicitudes?tab=solicitudes&status=Ingresada"),
+        onClick: () =>
+          navigate(`/solicitudes?tab=solicitudes&status=Ingresada${validityQuerySuffix}`),
       },
       {
         id: "solicitudes-suspendidas",
@@ -365,7 +383,8 @@ export function HomePage() {
         value: suspendedVal,
         subtitle: "Requieren reagendamiento",
         tone: suspendedVal > 0 ? "warning" : "neutral",
-        onClick: () => navigate("/solicitudes?tab=solicitudes&status=Suspendida"),
+        onClick: () =>
+          navigate(`/solicitudes?tab=solicitudes&status=Suspendida${validityQuerySuffix}`),
       },
       {
         id: "pendientes-publicacion",
@@ -383,7 +402,7 @@ export function HomePage() {
               ]
             : undefined,
         tone: overduePub > 0 ? "danger" : "info",
-        onClick: () => navigate("/solicitudes?tab=por-publicar"),
+        onClick: () => navigate(`/solicitudes?tab=por-publicar${validityQuerySuffix}`),
       },
       {
         id: "audiencias-hoy",
@@ -406,31 +425,45 @@ export function HomePage() {
         onClick: () => navigate("/calendario"),
       },
     ];
-  }, [analytics, navigate, now, summary]);
+  }, [analytics, navigate, now, summary, validityQuerySuffix]);
 
   const analyticsMetrics: ReadonlyArray<EditorialMetricItem> = useMemo(() => {
     if (!analytics) return [];
-    const respondedPct =
-      analytics.total > 0 ? Math.round((analytics.responded * 100) / analytics.total) : 0;
+    const globalBase = analytics.globalTotal ?? summary?.solicitudes ?? analytics.total;
+    const globalSharePct = formatPercentage(analytics.total, globalBase);
+    const respondedPct = formatPercentage(analytics.responded, analytics.total);
+    const pendingPct = formatPercentage(analytics.pending, analytics.total);
+    const rdpPct = formatPercentage(analytics.respondedInTime, analytics.responded);
+    const rfpPct = formatPercentage(analytics.respondedOverdue, analytics.responded);
+    const fdpPct = formatPercentage(analytics.overduePending, analytics.pending);
+    const ddpPct = formatPercentage(analytics.inTimePending, analytics.pending);
     return [
       {
-        id: "universo",
-        label: "Total Universo",
+        id: "total-recibidas",
+        label: "Total Recibidas",
         value: analytics.total,
-        subtitle: "Solicitudes según alcance y filtros",
+        subtitle: `${globalSharePct} del total global (${globalBase.toLocaleString("es-CL")})`,
+        progressSegments:
+          globalBase > 0
+            ? [
+                { value: Math.min(analytics.total, globalBase), tone: "primary" },
+                { value: Math.max(0, globalBase - analytics.total), tone: "neutral" },
+              ]
+            : undefined,
         tone: "primary",
       },
       {
         id: "respondidas",
         label: "Respondidas",
-        value: `${respondedPct}%`,
+        value: analytics.responded,
+        secondaryValue: respondedPct,
         subtitleItems: [
           {
-            label: `${analytics.respondedInTime} RDP`,
+            label: `${analytics.respondedInTime} RDP (${rdpPct})`,
             tone: analytics.respondedInTime > 0 ? "success" : "neutral",
           },
           {
-            label: `${analytics.respondedOverdue} RFP`,
+            label: `${analytics.respondedOverdue} RFP (${rfpPct})`,
             tone: analytics.respondedOverdue > 0 ? "warning" : "neutral",
           },
         ],
@@ -444,18 +477,28 @@ export function HomePage() {
         tone: "success",
       },
       {
-        id: "publicadas",
-        label: "Publicadas",
-        value: analytics.published,
-        subtitle: `${analytics.pendingPublication} por publicar`,
+        id: "pendientes-respuesta",
+        label: "Pendientes de respuesta",
+        value: analytics.pending,
+        secondaryValue: pendingPct,
+        subtitleItems: [
+          {
+            label: `${analytics.overduePending} FDP (${fdpPct})`,
+            tone: analytics.overduePending > 0 ? "danger" : "neutral",
+          },
+          {
+            label: `${analytics.inTimePending} DDP (${ddpPct})`,
+            tone: analytics.inTimePending > 0 ? "success" : "neutral",
+          },
+        ],
         progressSegments:
-          analytics.published + analytics.pendingPublication > 0
+          analytics.overduePending + analytics.inTimePending > 0
             ? [
-                { value: analytics.published, tone: "info" },
-                { value: analytics.pendingPublication, tone: "neutral" },
+                { value: analytics.overduePending, tone: "danger" },
+                { value: analytics.inTimePending, tone: "success" },
               ]
             : undefined,
-        tone: "info",
+        tone: analytics.overduePending > 0 ? "danger" : "info",
       },
       {
         id: "critico-fdp",
@@ -480,19 +523,43 @@ export function HomePage() {
             : undefined,
         tone: analytics.overdueCritical > 0 ? "danger" : "neutral",
         actionLabel: "Ver FDP →",
-        onClick: () => navigate("/solicitudes?tab=solicitudes"),
+        onClick: () => navigate("/solicitudes?tab=solicitudes&compliance=fuera%20de%20plazo"),
       },
     ];
-  }, [analytics, navigate]);
+  }, [analytics, navigate, summary?.solicitudes]);
 
-  const statusShares = useMemo(() => {
-    const items = analytics?.statusBreakdown ?? [];
-    const percentages = computeHareNiemeyerPercentages(items.map((item) => item.count));
-    return items.map((item, idx) => ({
-      ...item,
-      percentage: percentages[idx] ?? 0,
-    }));
-  }, [analytics?.statusBreakdown]);
+  const statusShares: ReadonlyArray<StatusShareItem> = useMemo(() => {
+    if (!analytics) return [];
+    const respondedEntries = [
+      { status: "Aceptada", count: analytics.accepted },
+      { status: "Rechazada", count: analytics.rejected },
+      { status: "Suspendida", count: analytics.suspended },
+      { status: "Cancelada", count: analytics.cancelled },
+      { status: "Encomendada", count: analytics.delegated },
+    ];
+    const respondedBase = respondedEntries.reduce((sum, entry) => sum + entry.count, 0);
+    const acceptedBase = analytics.accepted;
+
+    return [
+      ...respondedEntries.map((entry) => ({
+        status: entry.status,
+        count: entry.count,
+        percentage: formatPercentage(entry.count, respondedBase),
+      })),
+      {
+        status: "Publicada",
+        count: analytics.published,
+        percentage: formatPercentage(analytics.published, acceptedBase),
+        tone: "success",
+      },
+      {
+        status: "Pendiente publicación",
+        count: analytics.pendingPublication,
+        percentage: formatPercentage(analytics.pendingPublication, acceptedBase),
+        tone: "warning",
+      },
+    ];
+  }, [analytics]);
 
   const dashboardReady =
     !loading && !error && !analyticsError && summary !== null && analytics !== null;
@@ -523,7 +590,10 @@ export function HomePage() {
           : undefined
       }
       metricsLoading={isWaitingForDashboard}
-      onTabChange={setActiveTab}
+      onTabChange={(nextTab) => {
+        if (nextTab === "operacion") setNow(new Date());
+        setActiveTab(nextTab);
+      }}
       tabs={tabs}
       title="Escritorio"
     >
@@ -680,7 +750,9 @@ export function HomePage() {
                           </h2>
                           <button
                             className="inline-flex items-center gap-1 font-mono text-xs text-primary underline hover:text-primary-hover"
-                            onClick={() => navigate(activeQueueConfig.linkTarget)}
+                            onClick={() =>
+                              navigate(`${activeQueueConfig.linkTarget}${validityQuerySuffix}`)
+                            }
                             type="button"
                           >
                             <span>{activeQueueConfig.linkLabel}</span>
@@ -688,13 +760,41 @@ export function HomePage() {
                           </button>
                         </div>
 
-                        <TabsList aria-label="Categorías de gestión pendiente" variant="subtle">
-                          {PENDING_QUEUE_TABS.map((tabOption) => (
-                            <TabsTrigger key={tabOption.id} value={tabOption.id} variant="subtle">
-                              {tabOption.label}
-                            </TabsTrigger>
-                          ))}
-                        </TabsList>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <TabsList aria-label="Categorías de gestión pendiente" variant="subtle">
+                            {PENDING_QUEUE_TABS.map((tabOption) => (
+                              <TabsTrigger key={tabOption.id} value={tabOption.id} variant="subtle">
+                                {tabOption.label}
+                              </TabsTrigger>
+                            ))}
+                          </TabsList>
+
+                          {isAdminGlobal ? (
+                            <button
+                              aria-checked={operationOnlyCurrent}
+                              className="inline-flex items-center gap-2 rounded-md px-1.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                              onClick={() => setOperationOnlyCurrent((prev) => !prev)}
+                              role="switch"
+                              type="button"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors",
+                                  operationOnlyCurrent ? "bg-primary" : "bg-muted-foreground/35",
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "size-3 rounded-full bg-surface shadow-xs transition-transform",
+                                    operationOnlyCurrent ? "translate-x-3" : "translate-x-0",
+                                  )}
+                                />
+                              </span>
+                              <span>Solo vigentes</span>
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
 
                       {PENDING_QUEUE_TABS.map((tabOption) => {
@@ -863,17 +963,6 @@ export function HomePage() {
                       })}
                     </ul>
                   )}
-
-                  {analytics ? (
-                    <div className="space-y-2 rounded-lg border border-dashed border-border bg-surface p-4 text-xs">
-                      <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        Panel Operativo Complementario
-                      </h3>
-                      <p className="leading-relaxed text-muted-foreground">
-                        Espacio reservado para incorporar indicadores operativos complementarios.
-                      </p>
-                    </div>
-                  ) : null}
                 </section>
               }
             />
@@ -896,82 +985,11 @@ export function HomePage() {
               title="Sin datos analíticos"
             />
           ) : (
-            <div
-              className={cn(
-                "space-y-4",
-                analyticsLoading
-                  ? "opacity-65 transition-opacity duration-150 motion-reduce:transition-none"
-                  : "lc-view-enter",
-              )}
-            >
-              <section
-                aria-label="Desglose de estados"
-                className="grid grid-cols-2 divide-x divide-border border-b border-border py-2 sm:grid-cols-4 lg:grid-cols-7"
-              >
-                {statusShares.map((entry) => (
-                  <div className="px-3 py-1 first:pl-0" key={entry.status}>
-                    <StatusIndicator label={entry.status} tone={resolveStatusTone(entry.status)} />
-                    <div className="mt-1 flex items-baseline gap-1.5 font-mono">
-                      <span className="text-sm font-bold text-foreground">{entry.count}</span>
-                      <span className="text-xs text-muted-foreground">{entry.percentage}%</span>
-                    </div>
-                  </div>
-                ))}
-              </section>
-
-              <UniversalSplitLayout
-                left={
-                  <AccessibleBarChart
-                    data={analytics.statusBreakdown
-                      .filter((item) => item.status !== "Publicada")
-                      .map((item) => ({ label: item.status, value: item.count }))}
-                    summary="Distribución por estado de tramitación de solicitudes."
-                    title="Distribución por Estado"
-                  />
-                }
-                ratio="6-6"
-                right={
-                  <AccessibleGroupedBarChart
-                    categoryKey="year"
-                    data={analytics.yearlyEvolution}
-                    series={[
-                      { key: "solicitudes", label: "Solicitudes", fillVar: "var(--chart-1)" },
-                      { key: "published", label: "Publicadas", fillVar: "var(--chart-2)" },
-                    ]}
-                    summary="Comparativa anual entre solicitudes ingresadas y audiencias publicadas."
-                    title="Evolución Interanual"
-                  />
-                }
-              />
-
-              <UniversalSplitLayout
-                left={
-                  <AccessibleGroupedBarChart
-                    categoryKey="month"
-                    data={analytics.monthlyCompliance}
-                    series={[
-                      { key: "inTime", label: "En plazo", fillVar: "var(--chart-3)" },
-                      { key: "overdue", label: "Fuera de plazo", fillVar: "var(--danger)" },
-                    ]}
-                    summary="Desempeño mensual de cumplimiento de plazos legales (últimos 12 meses)."
-                    title="Cumplimiento Mensual de Plazos"
-                  />
-                }
-                ratio="6-6"
-                right={
-                  <AccessibleBarChart
-                    data={analytics.topSujetosPasivos.map((item) => ({
-                      label: item.name,
-                      value: item.count,
-                    }))}
-                    fillVar="var(--chart-2)"
-                    orientation="horizontal"
-                    summary="Autoridades con mayor volumen de solicitudes en el alcance."
-                    title="Top 5 Sujetos Pasivos"
-                  />
-                }
-              />
-            </div>
+            <HomeAnalyticsPanel
+              analytics={analytics}
+              analyticsLoading={analyticsLoading}
+              statusShares={statusShares}
+            />
           )}
         </div>
       )}

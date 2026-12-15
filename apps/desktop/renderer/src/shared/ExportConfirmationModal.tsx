@@ -1,6 +1,6 @@
-import { Button, Input, UniversalModalLayout } from "@lobbycontrol/ui";
+import { Button, Input, UniversalModalLayout, notify } from "@lobbycontrol/ui";
 import { CheckCircle2, FileSpreadsheet, FileText, FolderOpen, AlertTriangle } from "lucide-react";
-import { useCallback, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { EXCEL_MAX_EXPORT_ROWS, PDF_MAX_EXPORT_ROWS } from "./export-helpers";
 
 /** Formato de salida admitido por el flujo unificado de exportación. */
@@ -162,9 +162,14 @@ export function ExportConfirmationModal({
     options && options.totalCount > 0 && options.totalCount <= effectiveMax,
   );
   const canUseCustomScope = Boolean(options && allowScope && maxSelectable > 1);
-  const parsedCustom = Number.parseInt(customInput, 10);
+  const trimmedCustom = customInput.trim();
+  const isCustomDigits = /^\d+$/.test(trimmedCustom);
+  const parsedCustom = isCustomDigits ? Number.parseInt(trimmedCustom, 10) : Number.NaN;
   const isCustomValid =
-    Number.isFinite(parsedCustom) && parsedCustom >= 1 && parsedCustom <= maxSelectable;
+    isCustomDigits &&
+    Number.isFinite(parsedCustom) &&
+    parsedCustom >= 1 &&
+    parsedCustom <= maxSelectable;
   const canConfirm = scope !== "custom" || isCustomValid;
   const plannedCount = !options
     ? 0
@@ -217,7 +222,13 @@ export function ExportConfirmationModal({
           <div>
             {artifactId ? (
               <Button
-                onClick={() => void options.onRevealArtifact(artifactId)}
+                onClick={async () => {
+                  try {
+                    await options.onRevealArtifact(artifactId);
+                  } catch {
+                    notify.error("No fue posible abrir la carpeta del archivo exportado.");
+                  }
+                }}
                 size="sm"
                 variant="secondary"
               >
@@ -503,6 +514,14 @@ export function useExportModal() {
   const activeRunId = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    return () => {
+      activeRunId.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
+
   const openExport = useCallback((nextOptions: OpenExportOptions) => {
     const effectiveMax =
       nextOptions.maxRows ??
@@ -563,7 +582,8 @@ export function useExportModal() {
         maxRows: Math.min(options.totalCount, effectiveMax),
       };
     } else {
-      const parsed = Number.parseInt(customInput, 10);
+      const trimmed = customInput.trim();
+      const parsed = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
       const bounded = Math.min(maxSelectable, Math.max(1, Number.isFinite(parsed) ? parsed : 1));
       selection = { scope: "custom", maxRows: bounded };
     }

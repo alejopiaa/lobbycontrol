@@ -8,10 +8,12 @@ import {
 import { clipPdfText, joinCellLines } from "../shared/export-helpers";
 export { clipPdfText };
 import {
+  formatLocalIsoDate,
   formatShortDate,
   formatShortDateTime,
   resolveSolicitudCompliance,
 } from "../shared/status-semantics";
+export { formatLocalIsoDate };
 
 const PRIORITY_POSITION_CODES: readonly string[] = ["ALC", "CON", "DOM", "SECMUN", "CE"];
 const MAX_PDF_SECTION_ROWS = 2_000;
@@ -123,19 +125,6 @@ function normalizePlainLower(value: string): string {
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim();
-}
-
-/**
- * Formatea una fecha en formato ISO local `YYYY-MM-DD`.
- *
- * @param date - Fecha a formatear (por defecto la fecha actual).
- * @returns Cadena ISO en zona horaria local.
- */
-export function formatLocalIsoDate(date = new Date()): string {
-  const year = String(date.getFullYear());
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 /**
@@ -251,7 +240,7 @@ export function groupAndAggregateReportRows(
   for (const row of rows) {
     const name = (row.sujetoPasivo ?? "").trim() || "Sin Nombre";
     const position = (row.cleanPosition ?? row.position ?? "").trim() || "Sin Cargo";
-    const key = `${name}|||${position}`;
+    const key = `${normalizePlainLower(name)}|||${normalizePlainLower(position)}`;
     let entry = bucketMap.get(key);
     if (!entry) {
       entry = {
@@ -372,7 +361,8 @@ export function buildSubjectRapPdfDocumentModel(options: {
     const positionText = clipPdfText(row.cleanPosition ?? row.position ?? "—");
     const entryLines = joinCellLines(
       formatShortDate(row.entryDate),
-      row.responseDeadline ? `Lím. ${formatShortDate(row.responseDeadline)}` : null,
+      row.responseDeadline ? `DDL ${formatShortDate(row.responseDeadline)}` : null,
+      row.responseDate ? `Resp. ${formatShortDate(row.responseDate)}` : null,
     );
     const scheduleLines = joinCellLines(
       formatShortDateTime(row.scheduledDate),

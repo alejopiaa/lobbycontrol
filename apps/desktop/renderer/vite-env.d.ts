@@ -29,6 +29,7 @@ import type {
   EmailDraftOpenInput,
   EmailDraftOpenResult,
   ExcelGenerateInput,
+  ExternalPlatformLinkInput,
   GeneratedArtifactResult,
   HelpdeskCategoryCreateInput,
   HelpdeskCategoryMutationResult,
@@ -210,6 +211,9 @@ declare global {
           requestId?: string,
         ): Promise<ResultEnvelope<GeneratedArtifactResult>>;
         openEmailDraft(input: EmailDraftOpenInput): Promise<ResultEnvelope<EmailDraftOpenResult>>;
+        openExternalLink(
+          input: ExternalPlatformLinkInput,
+        ): Promise<ResultEnvelope<OperationReceipt>>;
         releaseFileGrant(grantId: string): Promise<ResultEnvelope<ReleaseFileGrantOutput>>;
         revealArtifact(artifactId: string): Promise<ResultEnvelope<OperationReceipt>>;
         selectDirectory(

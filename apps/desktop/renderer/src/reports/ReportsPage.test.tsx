@@ -61,7 +61,15 @@ function buildAlertsGateway(initialSequence = 5): AlertsGateway {
     list: async () =>
       ok({
         items: [],
-        summary: { total: 0, pending: 0, read: 0, solicitud: 0, publicacion: 0, agenda: 0 },
+        summary: {
+          total: 0,
+          pending: 0,
+          snoozed: 0,
+          read: 0,
+          solicitud: 0,
+          publicacion: 0,
+          agenda: 0,
+        },
       }),
     manage: async () =>
       ok({

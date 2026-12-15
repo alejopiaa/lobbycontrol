@@ -27,12 +27,13 @@ import {
   collectFilteredRows,
   describeActiveFilterTokens,
   joinCellLines,
-  sanitizePdfDocumentModel,
 } from "../shared/export-helpers";
-import { useExportModal } from "../shared/ExportConfirmationModal";
+import { useTableExport } from "../shared/use-table-export";
 import {
+  formatLocalIsoDate,
   formatShortDate,
   formatShortDateTime,
+  hasValidDateValue,
   resolveSolicitudCompliance,
   resolveStatusTone,
 } from "../shared/status-semantics";
@@ -66,6 +67,7 @@ function defaultService(): SolicitudesApplicationService {
   const gateway: SolicitudesGateway = {
     ...window.lobbyControl.solicitudes,
     selectSaveTarget: window.lobbyControl.desktop.selectSaveTarget,
+    releaseFileGrant: window.lobbyControl.desktop.releaseFileGrant,
     generateExcel: window.lobbyControl.desktop.generateExcel,
     generatePdf: window.lobbyControl.desktop.generatePdf,
     revealArtifact: window.lobbyControl.desktop.revealArtifact,
@@ -101,8 +103,6 @@ export interface SolicitudesTabContentProps {
   readonly onClearExternalFilters?: (() => void) | undefined;
   readonly onSelectRelated?: ((label: string) => void) | undefined;
   readonly onTotalChange?: ((total: number) => void) | undefined;
-  /** Salta hacia la pestaña de publicadas filtrando por el folio indicado. */
-  readonly onOpenPublicadaFolio?: ((folio: string) => void) | undefined;
 }
 
 /**
@@ -118,7 +118,6 @@ export function SolicitudesTabContent({
   mode = "solicitudes",
   onClearExternalFilters,
   onControlledPageChange,
-  onOpenPublicadaFolio,
   onSelectRelated,
   onTotalChange,
   relatedFilter = "",
@@ -153,7 +152,7 @@ export function SolicitudesTabContent({
   const [selected, setSelected] = useState<SolicitudListItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApplicationError | null>(null);
-  const { exporting, exportModal, openExport } = useExportModal();
+  const { exporting, exportModal, openExcelExport, openPdfExport } = useTableExport(service);
 
   const requestVersion = useRef(0);
   const detailTrigger = useRef<HTMLButtonElement | null>(null);
@@ -212,11 +211,15 @@ export function SolicitudesTabContent({
       const next = await service.list(query);
       if (requestVersion.current === version) {
         setResult(next);
+        setSelected((prev) =>
+          prev && next.items.some((item) => item.id === prev.id) ? prev : null,
+        );
         onTotalChangeRef.current?.(next.total);
       }
     } catch (caught) {
       if (requestVersion.current === version) {
         setResult(null);
+        setSelected(null);
         setError(publicFailure(caught));
       }
     } finally {
@@ -227,7 +230,9 @@ export function SolicitudesTabContent({
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
-      if (active) void load();
+      if (!active) return;
+      setSelected(null);
+      void load();
     });
     return () => {
       active = false;
@@ -285,24 +290,15 @@ export function SolicitudesTabContent({
     const moduleTitle =
       mode === "por-publicar" ? "Audiencias por Publicar" : "Solicitudes de Audiencia";
 
-    openExport({
-      format: "excel",
+    openExcelExport({
       moduleTitle,
       itemLabel: mode === "por-publicar" ? "audiencias" : "solicitudes",
       totalCount: currentResult.total,
       currentPageCount: currentResult.items.length,
       activeFiltersSummary: buildActiveFilterSummary(),
       defaultFileName: defaultName,
-      onRevealArtifact: (artifactId) => service.revealArtifact(artifactId),
-      execute: async ({ selection, updateProgress }) => {
-        updateProgress(10, "Seleccionando ubicación de guardado...");
-        const target = await service.selectSaveTarget({
-          purpose: "excel-report",
-          defaultName,
-        });
-        if (target.cancelled || !target.grantId) {
-          return { fileName: defaultName, artifactId: null, exportedCount: 0, cancelled: true };
-        }
+      sheetName: mode === "por-publicar" ? "Por Publicar" : "Solicitudes",
+      loadRows: async (selection, onProgress, signal) => {
         const exportedItems =
           selection.scope === "page"
             ? currentResult.items
@@ -312,42 +308,26 @@ export function SolicitudesTabContent({
                   currentPage: activePage,
                   total: currentResult.total,
                   maxRows: selection.maxRows,
-                  onProgress: (loaded, total) => {
-                    const ratio = total > 0 ? Math.min(1, loaded / total) : 1;
-                    updateProgress(
-                      20 + Math.round(ratio * 55),
-                      `Recopilando registros (${loaded} de ${total})...`,
-                    );
-                  },
+                  signal,
+                  onProgress,
                   fetchPage: async (pageNum, limit) =>
                     (await service.list({ ...query, page: pageNum, limit })).items,
                 })
               ).items;
-
-        updateProgress(80, "Generando planilla Excel...");
-        const generated = await service.generateExcel({
-          grantId: target.grantId,
-          sheetName: mode === "por-publicar" ? "Por Publicar" : "Solicitudes",
-          rows: exportedItems.map((item) => ({
-            Folio: item.folio ?? "Sin folio",
-            FechaIngreso: item.entryDate ?? "",
-            FechaRespuesta: item.responseDate ?? "",
-            FechaAgenda: item.scheduledDate ?? "",
-            SujetoPasivo: item.sujetoPasivo ?? "",
-            Cargo: item.cleanPosition ?? item.position ?? "",
-            SujetoActivo: item.sujetoActivo ?? "",
-            RUN: item.sujetoActivoRut ?? "",
-            Representado: item.represented ?? "",
-            Materia: item.detalleMateria ?? item.materia ?? "",
-            Estado: item.status ?? "",
-            Plazo: item.complianceStatus ?? "",
-          })),
-        });
-        return {
-          fileName: target.fileName ?? defaultName,
-          artifactId: generated.artifactId,
-          exportedCount: exportedItems.length,
-        };
+        return exportedItems.map((item) => ({
+          Folio: item.folio ?? "Sin folio",
+          FechaIngreso: item.entryDate ?? "",
+          FechaRespuesta: item.responseDate ?? "",
+          FechaAgenda: item.scheduledDate ?? "",
+          SujetoPasivo: item.sujetoPasivo ?? "",
+          Cargo: item.cleanPosition ?? item.position ?? "",
+          SujetoActivo: item.sujetoActivo ?? "",
+          RUN: item.sujetoActivoRut ?? "",
+          Representado: item.represented ?? "",
+          Materia: item.detalleMateria ?? item.materia ?? "",
+          Estado: item.status ?? "",
+          Plazo: item.complianceStatus ?? "",
+        }));
       },
     });
   };
@@ -361,24 +341,14 @@ export function SolicitudesTabContent({
       mode === "por-publicar" ? "Audiencias por Publicar" : "Solicitudes de Audiencia";
     const activeSummary = buildActiveFilterSummary();
 
-    openExport({
-      format: "pdf",
+    openPdfExport({
       moduleTitle,
       itemLabel: mode === "por-publicar" ? "audiencias" : "solicitudes",
       totalCount: currentResult.total,
       currentPageCount: currentResult.items.length,
       activeFiltersSummary: activeSummary,
       defaultFileName: defaultName,
-      onRevealArtifact: (artifactId) => service.revealArtifact(artifactId),
-      execute: async ({ selection, updateProgress }) => {
-        updateProgress(10, "Seleccionando ubicación de guardado...");
-        const target = await service.selectSaveTarget({
-          purpose: "pdf-report",
-          defaultName,
-        });
-        if (target.cancelled || !target.grantId) {
-          return { fileName: defaultName, artifactId: null, exportedCount: 0, cancelled: true };
-        }
+      loadDocumentModel: async (selection, onProgress, signal) => {
         const exportedItems =
           selection.scope === "page"
             ? currentResult.items
@@ -388,23 +358,15 @@ export function SolicitudesTabContent({
                   currentPage: activePage,
                   total: currentResult.total,
                   maxRows: selection.maxRows,
-                  onProgress: (loaded, total) => {
-                    const ratio = total > 0 ? Math.min(1, loaded / total) : 1;
-                    updateProgress(
-                      20 + Math.round(ratio * 55),
-                      `Recopilando registros (${loaded} de ${total})...`,
-                    );
-                  },
+                  signal,
+                  onProgress,
                   fetchPage: async (pageNum, limit) =>
                     (await service.list({ ...query, page: pageNum, limit })).items,
                 })
               ).items;
-
-        updateProgress(80, "Generando documento PDF...");
-        const generated = await service.generatePdf({
-          targetMode: "single-file",
-          grantId: target.grantId,
-          documentModel: sanitizePdfDocumentModel({
+        return {
+          exportedCount: exportedItems.length,
+          model: {
             title:
               mode === "por-publicar"
                 ? "Audiencias Aceptadas Pendientes de Publicación"
@@ -413,7 +375,7 @@ export function SolicitudesTabContent({
               ? `Representación activa: ${session.representation.name}`
               : "Consolidado general",
             reportCode: null,
-            generatedAt: new Date().toISOString().slice(0, 10),
+            generatedAt: formatLocalIsoDate(),
             summary: [
               { label: "Registros exportados", value: String(exportedItems.length) },
               { label: "Total filtrado", value: String(currentResult.total) },
@@ -445,12 +407,7 @@ export function SolicitudesTabContent({
               },
             ],
             footerNote: null,
-          }),
-        });
-        return {
-          fileName: target.fileName ?? defaultName,
-          artifactId: generated.artifactId,
-          exportedCount: exportedItems.length,
+          },
         };
       },
     });
@@ -460,29 +417,59 @@ export function SolicitudesTabContent({
 
   const columns = useMemo<ReadonlyArray<EditorialColumnDef<SolicitudListItem>>>(() => {
     // Oculta materia y ajusta ancho de columnas cuando el inspector lateral ocupa espacio horizontal.
-    const personWidthClass = !hasDetail ? "lg:w-44 xl:w-56" : undefined;
+    const personWidthClass = !hasDetail ? "lg:w-44 xl:w-52" : undefined;
     return [
       {
         id: "folio",
         header: "Folio",
         mono: true,
-        widthClass: "w-36",
+        widthClass: "w-32",
         renderCell: (row) => <CopyableFolio folio={row.folio} />,
       },
       {
         id: "entryDate",
-        header: mode === "por-publicar" ? "Agendada" : "Ingreso",
+        header: mode === "por-publicar" ? "Agendada / Resp." : "Ingreso / Resp.",
         mono: true,
-        widthClass: "w-32",
+        widthClass: !hasDetail ? "w-36" : "hidden xl:table-cell xl:w-36",
         renderCell: (row) => {
-          const primaryDate = mode === "por-publicar" ? row.scheduledDate : row.entryDate;
+          const primaryDate =
+            mode === "por-publicar"
+              ? formatShortDateTime(row.scheduledDate)
+              : formatShortDate(row.entryDate);
           const deadline = mode === "por-publicar" ? row.publicationDeadline : row.responseDeadline;
+          // En Por Publicar nunca hay solicitudes ingresadas, y en Solicitudes la respuesta reemplaza al DDL una vez contestada.
+          const showResponse =
+            (mode === "por-publicar" || (row.status ?? "").trim().toLowerCase() !== "ingresada") &&
+            hasValidDateValue(row.responseDate);
+          const tooltip = (
+            mode === "por-publicar"
+              ? [
+                  `Agendada ${formatShortDateTime(row.scheduledDate)}`,
+                  row.publicationDeadline
+                    ? `DDL Pub. ${formatShortDate(row.publicationDeadline)}`
+                    : null,
+                  hasValidDateValue(row.responseDate)
+                    ? `Respuesta ${formatShortDate(row.responseDate)}`
+                    : null,
+                ]
+              : [
+                  `Ingreso ${formatShortDate(row.entryDate)}`,
+                  row.responseDeadline ? `DDL ${formatShortDate(row.responseDeadline)}` : null,
+                  showResponse ? `Respuesta ${formatShortDate(row.responseDate)}` : null,
+                ]
+          )
+            .filter(Boolean)
+            .join(" · ");
           return (
-            <div className="space-y-1">
-              <div className="truncate">{formatShortDate(primaryDate)}</div>
-              {deadline ? (
+            <div className="space-y-1" title={tooltip}>
+              <div className="truncate">{primaryDate}</div>
+              {showResponse ? (
+                <div className="truncate text-foreground/80">
+                  Resp. {formatShortDate(row.responseDate)}
+                </div>
+              ) : deadline ? (
                 <div className="truncate text-muted-foreground">
-                  Lím. {formatShortDate(deadline)}
+                  DDL {formatShortDate(deadline)}
                 </div>
               ) : null}
             </div>
@@ -607,7 +594,6 @@ export function SolicitudesTabContent({
               mode={mode}
               onClose={() => setSelected(null)}
               onNext={inspectorNav.onNext}
-              onOpenPublicadaFolio={onOpenPublicadaFolio}
               onPrevious={inspectorNav.onPrevious}
               positionLabel={inspectorNav.positionLabel}
               returnFocusRef={detailTrigger}

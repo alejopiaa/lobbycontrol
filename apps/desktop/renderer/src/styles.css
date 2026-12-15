@@ -522,7 +522,70 @@
   animation: lc-pop-in 240ms var(--motion-ease-standard) both;
 }
 
+.lc-board-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  transition: grid-template-columns 280ms var(--motion-ease-standard);
+}
+
+@media (min-width: 768px) {
+  .lc-board-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .lc-board-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .lc-board-grid[data-active-lane="pending"] {
+    grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .lc-board-grid[data-active-lane="agenda"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .lc-board-grid[data-active-lane="suspended"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1fr);
+  }
+
+  .lc-board-grid[data-active-lane="toPublish"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2.4fr);
+  }
+}
+
+.lc-board-card-details {
+  display: grid;
+  grid-template-rows: 1fr;
+  margin-top: 0.375rem;
+  opacity: 1;
+  transition:
+    grid-template-rows 240ms var(--motion-ease-standard),
+    opacity 180ms var(--motion-ease-standard),
+    margin-top 240ms var(--motion-ease-standard);
+}
+
+.lc-board-card-details > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lc-board-card-details[data-compact="true"] {
+  grid-template-rows: 0fr;
+  margin-top: 0;
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .lc-board-grid,
+  .lc-board-card-details {
+    transition: none;
+  }
+
   .lc-route-enter,
   .lc-view-enter,
   .lc-tab-panel[data-state="active"],

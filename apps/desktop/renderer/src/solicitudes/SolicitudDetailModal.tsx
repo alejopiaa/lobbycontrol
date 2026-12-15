@@ -3,9 +3,14 @@ import { Button, StatusIndicator, UniversalInspectorLayout } from "@lobbycontrol
 import { ExternalLink } from "lucide-react";
 import type { RefObject } from "react";
 import { CopyableFolio } from "../shared/CopyableFolio";
+import {
+  openExternalPlatformRecord,
+  resolveExternalPlatformRecordId,
+} from "../shared/external-platform-link";
 import { MateriaDetailBlock } from "../shared/MateriaDetailBlock";
 import {
   formatShortDate,
+  formatShortDateTime,
   resolveSolicitudCompliance,
   resolveStatusTone,
 } from "../shared/status-semantics";
@@ -18,8 +23,6 @@ export interface SolicitudDetailModalProps {
   readonly returnFocusRef: RefObject<HTMLButtonElement | null>;
   /** Ajusta el cálculo de plazo mostrado según vista de solicitudes o pendientes de publicación. */
   readonly mode?: "solicitudes" | "por-publicar" | undefined;
-  /** Callback opcional para saltar al registro equivalente publicado por folio. */
-  readonly onOpenPublicadaFolio?: ((folio: string) => void) | undefined;
   readonly onPrevious?: (() => void) | undefined;
   readonly onNext?: (() => void) | undefined;
   readonly hasPrevious?: boolean | undefined;
@@ -38,13 +41,12 @@ export function SolicitudDetailModal({
   mode = "solicitudes",
   onClose,
   onNext,
-  onOpenPublicadaFolio,
   onPrevious,
   positionLabel,
   returnFocusRef,
   selected,
 }: SolicitudDetailModalProps) {
-  const canOpenPublicada = Boolean(selected && onOpenPublicadaFolio && selected.folio);
+  const externalId = resolveExternalPlatformRecordId(selected?.lobbyId);
 
   return (
     <UniversalInspectorLayout
@@ -52,19 +54,16 @@ export function SolicitudDetailModal({
         selected ? `Detalle de solicitud ${selected.folio ?? "sin folio"}` : "Detalle de solicitud"
       }
       footer={
-        canOpenPublicada && selected ? (
+        externalId ? (
           <Button
             onClick={() => {
-              // Cierra el inspector antes de cambiar de pestaña para evitar retener foco sobre un panel desmontado.
-              const folio = selected.folio ?? "";
-              onClose();
-              onOpenPublicadaFolio?.(folio);
+              void openExternalPlatformRecord("solicitud", externalId);
             }}
             size="sm"
             variant="secondary"
           >
             <ExternalLink aria-hidden="true" className="mr-1.5 size-3.5" />
-            Ver en Publicadas
+            Ver en PLDL
           </Button>
         ) : undefined
       }
@@ -92,7 +91,9 @@ export function SolicitudDetailModal({
       scrollableBody={false}
       subtitle={
         selected
-          ? `Ing. ${formatShortDate(selected.entryDate)} · Lím. ${formatShortDate(selected.responseDeadline)}`
+          ? mode === "por-publicar"
+            ? `Ag. ${formatShortDateTime(selected.scheduledDate)} · Lím. pub. ${formatShortDate(selected.publicationDeadline)}`
+            : `Ing. ${formatShortDate(selected.entryDate)} · DDL ${formatShortDate(selected.responseDeadline)}`
           : undefined
       }
       title={selected?.folio ?? "Sin folio"}
@@ -126,7 +127,10 @@ export function SolicitudDetailModal({
                 Agendamiento y Publicación
               </div>
               <div className="mt-0.5 text-foreground">
-                Agenda: {formatShortDate(selected.scheduledDate)}
+                Agenda:{" "}
+                {selected.scheduledDate && /(?:\s|T)\d{1,2}:\d{2}/.test(selected.scheduledDate)
+                  ? formatShortDateTime(selected.scheduledDate)
+                  : formatShortDate(selected.scheduledDate)}
               </div>
               <div className="text-muted-foreground">
                 Límite publicación: {formatShortDate(selected.publicationDeadline)}

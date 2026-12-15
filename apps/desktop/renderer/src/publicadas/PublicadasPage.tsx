@@ -33,6 +33,7 @@ import {
   joinCellLines,
 } from "../shared/export-helpers";
 import {
+  formatLocalIsoDate,
   formatShortDate,
   formatShortDateTime,
   formatTimeLabel,
@@ -196,11 +197,15 @@ export function PublicadasTabContent({
       const next = await service.list(query);
       if (requestVersion.current === version) {
         setResult(next);
+        setSelected((prev) =>
+          prev && next.items.some((item) => item.id === prev.id) ? prev : null,
+        );
         onTotalChangeRef.current?.(next.total);
       }
     } catch (caught) {
       if (requestVersion.current === version) {
         setResult(null);
+        setSelected(null);
         setError(failure(caught));
       }
     } finally {
@@ -211,7 +216,9 @@ export function PublicadasTabContent({
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
-      if (active) void load();
+      if (!active) return;
+      setSelected(null);
+      void load();
     });
     return () => {
       active = false;
@@ -246,20 +253,20 @@ export function PublicadasTabContent({
 
   const columns = useMemo<ReadonlyArray<EditorialColumnDef<PublicadaListItem>>>(() => {
     // Estrecha columnas y oculta materia cuando el panel lateral de detalle está abierto.
-    const personWidthClass = !hasDetail ? "lg:w-44 xl:w-56" : undefined;
+    const personWidthClass = !hasDetail ? "lg:w-44 xl:w-52" : undefined;
     return [
       {
         id: "folio",
         header: "Folio",
         mono: true,
-        widthClass: "w-36",
+        widthClass: "w-32",
         renderCell: (row) => <CopyableFolio folio={row.folio ?? row.lobbyId ?? row.id} />,
       },
       {
         id: "startDate",
         header: "Audiencia",
         mono: true,
-        widthClass: "w-32",
+        widthClass: !hasDetail ? "w-28" : "hidden xl:table-cell xl:w-28",
         renderCell: (row) => (
           <div className="space-y-1">
             <div className="truncate">{formatShortDate(row.startDate)}</div>
@@ -315,7 +322,7 @@ export function PublicadasTabContent({
       {
         id: "compliance",
         header: "Plazo / Pub.",
-        widthClass: "w-36",
+        widthClass: "w-44",
         renderCell: (row) => (
           <div className="space-y-1">
             <StatusIndicator
@@ -348,6 +355,7 @@ export function PublicadasTabContent({
       <UniversalFilterBar
         countLabel="publicadas"
         exportDisabled={exporting || !result?.items.length}
+        hasActiveFilters={relatedFilter !== ""}
         onClearAll={handleClearAll}
         onExportExcel={() => {
           if (!result?.items.length) return;
@@ -433,7 +441,7 @@ export function PublicadasTabContent({
                     ? `Representación activa: ${session.representation.name}`
                     : "Consolidado general",
                   reportCode: null,
-                  generatedAt: new Date().toISOString().slice(0, 10),
+                  generatedAt: formatLocalIsoDate(),
                   summary: [
                     { label: "Registros exportados", value: String(exportedItems.length) },
                     { label: "Total filtrado", value: String(currentResult.total) },

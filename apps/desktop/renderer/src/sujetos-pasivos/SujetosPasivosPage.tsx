@@ -20,14 +20,15 @@ import {
   UniversalMetricStrip,
   UniversalPageLayout,
   UniversalTableLayout,
+  notify,
   type EditorialColumnDef,
   type EditorialMetricItem,
   type EditorialTabItem,
   type FilterTokenDef,
 } from "@lobbycontrol/ui";
-import { Check, Copy } from "lucide-react";
+import { Briefcase, Check, Copy, FileText, Gift, UserCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSession } from "../session/SessionContext";
 import {
   collectFilteredRows,
@@ -38,6 +39,7 @@ import { copyTextToClipboard } from "../shared/copy-to-clipboard";
 import {
   computeHareNiemeyerPercentages,
   formatClpCurrency,
+  formatLocalIsoDate,
   formatShortDate,
   formatShortDateTime,
 } from "../shared/status-semantics";
@@ -56,8 +58,6 @@ type SujetosPasivosFilterState = {
   readonly search: string;
   readonly validity: string;
   readonly direction: string;
-  readonly sujetoPasivo: string;
-  readonly position: string;
   readonly dateType: string;
   readonly dateFrom: string;
   readonly dateTo: string;
@@ -67,8 +67,6 @@ const EMPTY_SUBJECT_FILTERS: SujetosPasivosFilterState = {
   search: "",
   validity: "",
   direction: "",
-  sujetoPasivo: "",
-  position: "",
   dateType: "",
   dateFrom: "",
   dateTo: "",
@@ -103,6 +101,10 @@ function splitScheduledParts(
   const timeMatch = /(?:\s|T)(\d{1,2}):(\d{2})/.exec(trimmed);
   const time = timeMatch ? `${timeMatch[1]!.padStart(2, "0")}:${timeMatch[2]}` : null;
   return { date, time };
+}
+
+function normalizeRutDigits(value: string): string {
+  return value.toLowerCase().replace(/[^0-9k]/g, "");
 }
 
 function publicFailure(error: unknown): ApplicationError {
@@ -180,13 +182,15 @@ function SujetosPasivosDirectoryTab({
   readonly service: SujetosPasivosApplicationService;
   readonly onTotalChange?: (total: number) => void;
 }) {
-  const { session } = useSession();
+  const { representations, session, switchRepresentation } = useSession();
+  const navigate = useNavigate();
   const { page, pageSize, resetPage, setPage } = usePagination(10);
   const { exporting, exportModal, openExcelExport, openPdfExport } = useTableExport();
 
   const { clearAll, debouncedFilters, filters, patchFilters, setFilter } =
     useQueryFilters<SujetosPasivosFilterState>({
       initialFilters: EMPTY_SUBJECT_FILTERS,
+      storageKey: "sujetos-pasivos",
       debounceKeys: ["search"],
       onFiltersResetPage: resetPage,
     });
@@ -194,6 +198,7 @@ function SujetosPasivosDirectoryTab({
   const [result, setResult] = useState<SujetoPasivoListPage | null>(null);
   const [selected, setSelected] = useState<SujetoPasivoListItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [switchingProfile, setSwitchingProfile] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApplicationError | null>(null);
   const requestVersion = useRef(0);
@@ -242,11 +247,15 @@ function SujetosPasivosDirectoryTab({
       const next = await service.list(query);
       if (requestVersion.current === version) {
         setResult(next);
+        setSelected((prev) =>
+          prev && next.items.some((item) => item.id === prev.id) ? prev : null,
+        );
         onTotalChange?.(next.summary.totalSubjects);
       }
     } catch (caught) {
       if (requestVersion.current === version) {
         setResult(null);
+        setSelected(null);
         setError(publicFailure(caught));
       }
     } finally {
@@ -257,7 +266,9 @@ function SujetosPasivosDirectoryTab({
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
-      if (active) void load();
+      if (!active) return;
+      setSelected(null);
+      void load();
     });
     return () => {
       active = false;
@@ -274,6 +285,35 @@ function SujetosPasivosDirectoryTab({
     if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
     copyTimer.current = window.setTimeout(() => setCopiedId(null), 1600);
   }, []);
+
+  const matchedRepresentation = useMemo(() => {
+    if (!selected?.rut || session?.role !== "Administrador" || session.representation) {
+      return null;
+    }
+    const targetDigits = normalizeRutDigits(selected.rut);
+    return (
+      representations.find(
+        (candidate) =>
+          candidate.rut === selected.rut ||
+          (targetDigits.length > 0 && normalizeRutDigits(candidate.rut) === targetDigits),
+      ) ?? null
+    );
+  }, [representations, selected, session?.representation, session?.role]);
+
+  const handleSwitchToSelectedProfile = useCallback(async () => {
+    if (!matchedRepresentation || switchingProfile) return;
+    setSwitchingProfile(true);
+    try {
+      const switched = await switchRepresentation(matchedRepresentation);
+      if (!switched) {
+        notify.error("No fue posible cambiar a la representación seleccionada.");
+        return;
+      }
+      void navigate("/");
+    } finally {
+      setSwitchingProfile(false);
+    }
+  }, [matchedRepresentation, navigate, switchRepresentation, switchingProfile]);
 
   const scopeTokens = useSubjectScopeFilters({
     state: filters,
@@ -339,6 +379,8 @@ function SujetosPasivosDirectoryTab({
     ];
   }, [result]);
 
+  const hasDetail = Boolean(selected);
+
   const columns = useMemo<ReadonlyArray<EditorialColumnDef<SujetoPasivoListItem>>>(
     () => [
       {
@@ -398,7 +440,7 @@ function SujetosPasivosDirectoryTab({
         id: "period",
         header: "Periodo",
         mono: true,
-        widthClass: "w-28",
+        widthClass: !hasDetail ? "w-28" : "hidden xl:table-cell xl:w-28",
         renderCell: (row) => (
           <div className="space-y-1">
             <div className="truncate">{formatSubjectDate(row.incorporatedAt)}</div>
@@ -417,7 +459,7 @@ function SujetosPasivosDirectoryTab({
       {
         id: "validity",
         header: "Vigencia",
-        widthClass: "w-24",
+        widthClass: "w-28",
         renderCell: (row) => (
           <StatusIndicator
             label={row.current ? "Vigente" : "No vigente"}
@@ -429,7 +471,7 @@ function SujetosPasivosDirectoryTab({
         id: "audiences",
         header: "Audiencias",
         mono: true,
-        widthClass: "w-24",
+        widthClass: !hasDetail ? "w-24" : "hidden xl:table-cell xl:w-24",
         renderCell: (row) => (
           <div className="space-y-0.5">
             <div className="font-semibold text-foreground">{row.acceptedRequestsCount}</div>
@@ -441,7 +483,7 @@ function SujetosPasivosDirectoryTab({
         id: "lastScheduled",
         header: "Última agenda",
         mono: true,
-        widthClass: "w-28",
+        widthClass: !hasDetail ? "w-28" : "hidden 2xl:table-cell 2xl:w-28",
         renderCell: (row) => {
           const parts = splitScheduledParts(row.lastScheduledAt);
           if (!parts) return <span className="text-muted-foreground">—</span>;
@@ -459,7 +501,7 @@ function SujetosPasivosDirectoryTab({
         id: "nextScheduled",
         header: "Próxima agenda",
         mono: true,
-        widthClass: "w-28",
+        widthClass: !hasDetail ? "w-28" : "hidden 2xl:table-cell 2xl:w-28",
         renderCell: (row) => {
           const parts = splitScheduledParts(row.nextScheduledAt);
           if (!parts) return <span className="text-muted-foreground">—</span>;
@@ -477,7 +519,7 @@ function SujetosPasivosDirectoryTab({
         id: "travels",
         header: "Viajes",
         mono: true,
-        widthClass: "w-24",
+        widthClass: !hasDetail ? "w-20" : "hidden 2xl:table-cell 2xl:w-20",
         renderCell: (row) => (
           <div className="space-y-0.5">
             <div className="font-medium text-foreground">{row.travelsCount}</div>
@@ -493,7 +535,7 @@ function SujetosPasivosDirectoryTab({
         id: "donations",
         header: "Donativos",
         mono: true,
-        widthClass: "w-24",
+        widthClass: !hasDetail ? "w-20" : "hidden 2xl:table-cell 2xl:w-20",
         renderCell: (row) => (
           <div className="space-y-0.5">
             <div className="font-medium text-foreground">{row.donationsCount}</div>
@@ -506,7 +548,7 @@ function SujetosPasivosDirectoryTab({
         ),
       },
     ],
-    [copiedId, handleCopyRut],
+    [copiedId, handleCopyRut, hasDetail],
   );
 
   const inspectorNav = useInspectorNavigation(
@@ -626,7 +668,7 @@ function SujetosPasivosDirectoryTab({
                     ? `Representación activa: ${session.representation.name}`
                     : "Consolidado general",
                   reportCode: null,
-                  generatedAt: new Date().toISOString().slice(0, 10),
+                  generatedAt: formatLocalIsoDate(),
                   summary: [
                     { label: "Registros exportados", value: String(exportedItems.length) },
                     {
@@ -699,6 +741,64 @@ function SujetosPasivosDirectoryTab({
           inspector={
             <UniversalInspectorLayout
               ariaLabel={selected?.name ?? "Sujeto pasivo"}
+              footer={
+                selected ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        onClick={() =>
+                          void navigate(
+                            `/solicitudes?tab=solicitudes&sujetoPasivo=${encodeURIComponent(selected.name)}`,
+                          )
+                        }
+                        size="sm"
+                        type="button"
+                        variant="secondary"
+                      >
+                        <FileText aria-hidden="true" className="size-3.5" />
+                        Ver solicitudes
+                      </Button>
+                      <Button
+                        onClick={() =>
+                          void navigate(`/viajes?sujetoPasivo=${encodeURIComponent(selected.name)}`)
+                        }
+                        size="sm"
+                        type="button"
+                        variant="secondary"
+                      >
+                        <Briefcase aria-hidden="true" className="size-3.5" />
+                        Ver viajes
+                      </Button>
+                      <Button
+                        onClick={() =>
+                          void navigate(
+                            `/donativos?sujetoPasivo=${encodeURIComponent(selected.name)}`,
+                          )
+                        }
+                        size="sm"
+                        type="button"
+                        variant="secondary"
+                      >
+                        <Gift aria-hidden="true" className="size-3.5" />
+                        Ver donativos
+                      </Button>
+                    </div>
+                    {matchedRepresentation ? (
+                      <Button
+                        className="w-full justify-center"
+                        disabled={switchingProfile}
+                        onClick={() => void handleSwitchToSelectedProfile()}
+                        size="sm"
+                        type="button"
+                        variant="primary"
+                      >
+                        <UserCheck aria-hidden="true" className="size-3.5" />
+                        {switchingProfile ? "Cambiando perfil..." : "Ver como este perfil"}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : undefined
+              }
               hasNext={inspectorNav.hasNext}
               hasPrevious={inspectorNav.hasPrevious}
               headerBadge={
@@ -721,19 +821,21 @@ function SujetosPasivosDirectoryTab({
               title={selected?.name ?? "Sujeto pasivo"}
             >
               {selected ? (
-                <dl className="grid grid-cols-1 gap-3 text-xs">
-                  <div>
-                    <dt className="font-mono uppercase text-muted-foreground">
-                      Cargo y clasificación
-                    </dt>
-                    <dd className="mt-1 font-medium text-foreground">
-                      {selected.position ?? "Sin cargo"}
-                    </dd>
-                    {selected.type ? (
-                      <dd className="text-muted-foreground">{selected.type}</dd>
-                    ) : null}
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-3 text-xs">
+                  <dl className="grid grid-cols-1 gap-3">
+                    <div>
+                      <dt className="font-mono uppercase text-muted-foreground">
+                        Cargo y clasificación
+                      </dt>
+                      <dd className="mt-1 font-medium text-foreground">
+                        {selected.position ?? "Sin cargo"}
+                      </dd>
+                      {selected.type ? (
+                        <dd className="text-muted-foreground">{selected.type}</dd>
+                      ) : null}
+                    </div>
+                  </dl>
+                  <dl className="grid grid-cols-2 gap-3">
                     <div>
                       <dt className="font-mono uppercase text-muted-foreground">Incorporación</dt>
                       <dd className="mt-1 font-mono text-foreground">
@@ -746,9 +848,9 @@ function SujetosPasivosDirectoryTab({
                         {formatSubjectDate(selected.endedAt, "Indefinido")}
                       </dd>
                     </div>
-                  </div>
+                  </dl>
                   {selected.zone || selected.technicalAssistant || selected.legalSupport ? (
-                    <div className="space-y-2 border-t border-border/60 pt-3">
+                    <dl className="space-y-2 border-t border-border/60 pt-3">
                       {selected.zone ? (
                         <div>
                           <dt className="font-mono uppercase text-muted-foreground">Zona</dt>
@@ -769,12 +871,12 @@ function SujetosPasivosDirectoryTab({
                           <dd className="mt-0.5 text-foreground">{selected.legalSupport}</dd>
                         </div>
                       ) : null}
-                    </div>
+                    </dl>
                   ) : null}
-                  <div className="space-y-2 border-t border-border/60 pt-3">
-                    <dt className="font-mono uppercase text-muted-foreground">
+                  <section className="space-y-2 border-t border-border/60 pt-3">
+                    <h4 className="font-mono uppercase text-muted-foreground">
                       Actividad del cargo (por ID)
-                    </dt>
+                    </h4>
                     <div className="grid grid-cols-2 gap-2.5">
                       <div className="rounded border border-border/70 bg-muted/20 p-2">
                         <div className="font-mono text-xs text-muted-foreground">
@@ -801,7 +903,7 @@ function SujetosPasivosDirectoryTab({
                         </div>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3 pt-1">
+                    <dl className="grid grid-cols-2 gap-3 pt-1">
                       <div>
                         <dt className="font-mono uppercase text-muted-foreground">Última agenda</dt>
                         <dd className="mt-0.5 font-mono text-foreground">
@@ -830,9 +932,9 @@ function SujetosPasivosDirectoryTab({
                           {selected.lastDonationAt ? formatShortDate(selected.lastDonationAt) : "—"}
                         </dd>
                       </div>
-                    </div>
-                  </div>
-                </dl>
+                    </dl>
+                  </section>
+                </div>
               ) : null}
             </UniversalInspectorLayout>
           }

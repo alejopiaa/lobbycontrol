@@ -14,13 +14,16 @@ import {
   UniversalMasterDetail,
   cn,
   type FilterTokenDef,
+  type SemanticTone,
 } from "@lobbycontrol/ui";
 import { ArrowRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSession } from "../session/SessionContext";
 import {
+  formatDisplayFolio,
   formatShortDate,
   formatTimeLabel,
+  hasValidDateValue,
   resolveSolicitudCompliance,
   resolveStatusTone,
 } from "../shared/status-semantics";
@@ -85,6 +88,8 @@ interface BoardLaneSectionProps {
   readonly dotClassName: string;
   readonly badgeClassName: string;
   readonly lane: LaneState;
+  readonly active: boolean;
+  readonly compact: boolean;
   readonly emptyTitle: string;
   readonly emptyDescription: string;
   readonly onOpenTable: () => void;
@@ -92,9 +97,90 @@ interface BoardLaneSectionProps {
   readonly renderCard: (row: SolicitudListItem) => ReactNode;
 }
 
+interface BoardCardProps {
+  readonly row: SolicitudListItem;
+  readonly badgeLabel: string;
+  readonly badgeTone: SemanticTone;
+  readonly footerLeft: string;
+  readonly footerRight: string;
+  readonly footerRightTitle?: string | undefined;
+  readonly borderClassName?: string | undefined;
+  readonly compact: boolean;
+  readonly selected: boolean;
+  readonly onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+}
+
+function BoardCard({
+  badgeLabel,
+  badgeTone,
+  borderClassName,
+  compact,
+  footerLeft,
+  footerRight,
+  footerRightTitle,
+  onClick,
+  row,
+  selected,
+}: BoardCardProps) {
+  const actorText =
+    row.sujetoActivo && row.represented
+      ? `${row.sujetoActivo} · ${row.represented}`
+      : (row.sujetoActivo ?? row.represented ?? "Sin solicitante");
+
+  return (
+    <button
+      aria-pressed={selected}
+      className={cn(
+        "w-full min-w-0 rounded-lg border bg-background text-left transition-colors duration-200 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+        compact ? "p-2.5" : "p-3",
+        selected
+          ? "border-primary bg-primary/8 ring-1 ring-primary hover:bg-primary/10"
+          : (borderClassName ?? "border-border"),
+      )}
+      onClick={onClick}
+      type="button"
+    >
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <span
+          className="whitespace-nowrap font-mono text-xs font-bold text-foreground"
+          title={row.folio ?? undefined}
+        >
+          {formatDisplayFolio(row.folio)}
+        </span>
+        <StatusIndicator label={badgeLabel} tone={badgeTone} />
+      </div>
+      <TruncatedText
+        className="mt-1 truncate text-sm font-semibold text-foreground"
+        text={row.sujetoPasivo}
+      />
+      <div
+        aria-hidden={compact || undefined}
+        className="lc-board-card-details"
+        data-compact={compact ? "true" : "false"}
+      >
+        <div className="space-y-1">
+          <TruncatedText
+            className="truncate text-xs text-muted-foreground"
+            text={row.cleanPosition ?? row.position}
+          />
+          <TruncatedText className="truncate text-xs text-muted-foreground" text={actorText} />
+          <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 font-mono text-xs text-muted-foreground">
+            <span className="truncate">{footerLeft}</span>
+            <span className="shrink-0" title={footerRightTitle}>
+              {footerRight}
+            </span>
+          </div>
+        </div>
+      </div>
+    </button>
+  );
+}
+
 function BoardLaneSection({
+  active,
   ariaLabel,
   badgeClassName,
+  compact,
   dotClassName,
   emptyDescription,
   emptyTitle,
@@ -107,34 +193,50 @@ function BoardLaneSection({
   return (
     <section
       aria-label={ariaLabel}
-      className="flex flex-col overflow-hidden rounded-xl border border-border bg-surface/70"
+      className={cn(
+        "flex min-w-0 flex-col overflow-hidden rounded-xl border bg-surface/70 transition-all duration-200 motion-reduce:transition-none",
+        active
+          ? "border-primary/40 shadow-sm"
+          : compact
+            ? "border-border opacity-85 hover:opacity-100"
+            : "border-border",
+      )}
     >
-      <header className="flex items-center justify-between gap-2 border-b border-border bg-surface px-3.5 py-3">
-        <div className="flex items-center gap-2">
-          <span aria-hidden="true" className={cn("size-2.5 rounded-full", dotClassName)} />
-          <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-foreground">
+      <header
+        className={cn(
+          "flex min-w-0 items-center justify-between gap-2 border-b border-border bg-surface transition-all duration-200",
+          compact ? "px-2.5 py-2.5" : "px-3.5 py-3",
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className={cn("size-2.5 shrink-0 rounded-full", dotClassName)} />
+          <h2 className="truncate font-mono text-xs font-bold uppercase tracking-wider text-foreground">
             {title}
           </h2>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <span
             className={cn("rounded-full px-2 py-0.5 font-mono text-xs font-bold", badgeClassName)}
           >
             {lane.total}
           </span>
-          <button
-            className="inline-flex items-center gap-0.5 font-mono text-xs text-primary hover:underline"
-            onClick={onOpenTable}
-            title="Ver en tabla"
-            type="button"
-          >
-            <span>Tabla</span>
-            <ArrowRight aria-hidden="true" className="size-3" />
-          </button>
+          {!compact ? (
+            <button
+              className="inline-flex items-center gap-0.5 font-mono text-xs text-primary hover:underline"
+              onClick={onOpenTable}
+              title="Ver en tabla"
+              type="button"
+            >
+              <span>Tabla</span>
+              <ArrowRight aria-hidden="true" className="size-3" />
+            </button>
+          ) : null}
         </div>
       </header>
 
-      <div className="flex-1 space-y-2.5 p-3">
+      <div
+        className={cn("flex-1 space-y-2.5 transition-all duration-200", compact ? "p-2" : "p-3")}
+      >
         {lane.items.length === 0 ? (
           <EmptyState description={emptyDescription} title={emptyTitle} />
         ) : (
@@ -173,7 +275,6 @@ export interface SolicitudesBoardTabProps {
   readonly onNavigatePorPublicar: () => void;
   /** Aplica un filtro de estado y conmuta a la vista tabular de solicitudes. */
   readonly onApplyStatusAndOpenSolicitudes: (status: string) => void;
-  readonly onOpenPublicadaFolio: (folio: string) => void;
   /** Informa al contenedor la suma total de gestiones en los cuatro carriles. */
   readonly onTotalChange?: ((total: number) => void) | undefined;
 }
@@ -188,7 +289,6 @@ export function SolicitudesBoardTab({
   onApplyStatusAndOpenSolicitudes,
   onClearExternalFilters,
   onNavigatePorPublicar,
-  onOpenPublicadaFolio,
   onTotalChange,
   relatedFilter,
   solicitudesService: suppliedSolicitudesService,
@@ -211,6 +311,7 @@ export function SolicitudesBoardTab({
   const [selectedSolicitud, setSelectedSolicitud] = useState<{
     readonly item: SolicitudListItem;
     readonly mode: "solicitudes" | "por-publicar";
+    readonly stage: BoardStageKey;
   } | null>(null);
 
   const requestVersion = useRef(0);
@@ -336,18 +437,22 @@ export function SolicitudesBoardTab({
       };
       const { lane, setLane } = laneMap[stage];
       if (lane.loadingMore || lane.items.length >= lane.total) return;
+      const version = requestVersion.current;
       const nextPage = lane.page + 1;
       setLane((prev) => ({ ...prev, loadingMore: true }));
       try {
         const res = await solicitudesService.list(queryForStage(stage, nextPage));
+        if (requestVersion.current !== version) return;
         setLane((prev) => ({
           items: [...prev.items, ...res.items],
           total: res.total,
           page: nextPage,
           loadingMore: false,
         }));
-      } catch {
+      } catch (caught) {
+        if (requestVersion.current !== version) return;
         setLane((prev) => ({ ...prev, loadingMore: false }));
+        setError(publicFailure(caught));
       }
     },
     [agendaLane, pendingLane, queryForStage, solicitudesService, suspendedLane, toPublishLane],
@@ -383,13 +488,16 @@ export function SolicitudesBoardTab({
   const showSkeleton = useDelayedLoading(isInitialLoading, 140);
   const todayIso = getLocalTodayIso();
 
+  const activeLane: BoardStageKey | "none" = selectedSolicitud?.stage ?? "none";
+
   const openCardModal = (
     event: React.MouseEvent<HTMLButtonElement>,
     row: SolicitudListItem,
     mode: "solicitudes" | "por-publicar",
+    stage: BoardStageKey,
   ) => {
     detailTrigger.current = event.currentTarget;
-    setSelectedSolicitud({ item: row, mode });
+    setSelectedSolicitud({ item: row, mode, stage });
   };
 
   return (
@@ -417,225 +525,171 @@ export function SolicitudesBoardTab({
           title="Tablero no disponible"
         />
       ) : (
-        <UniversalMasterDetail
-          inspector={
-            <SolicitudDetailModal
-              mode={selectedSolicitud?.mode}
-              onClose={() => setSelectedSolicitud(null)}
-              onOpenPublicadaFolio={onOpenPublicadaFolio}
-              returnFocusRef={detailTrigger}
-              selected={selectedSolicitud?.item ?? null}
-            />
-          }
-        >
-          <div
-            className={cn(
-              "grid grid-cols-1 gap-4 md:grid-cols-2",
-              selectedSolicitud ? "xl:grid-cols-2" : "xl:grid-cols-4",
-              loading
-                ? "opacity-65 transition-opacity duration-150 motion-reduce:transition-none"
-                : "lc-view-enter",
-            )}
+        <>
+          {error ? (
+            <div
+              className="flex items-center justify-between gap-3 rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger-strong"
+              role="alert"
+            >
+              <span>{error.message}</span>
+              <Button onClick={() => void loadBoard()} size="sm" variant="secondary">
+                Reintentar
+              </Button>
+            </div>
+          ) : null}
+          <UniversalMasterDetail
+            inspector={
+              <SolicitudDetailModal
+                mode={selectedSolicitud?.mode}
+                onClose={() => setSelectedSolicitud(null)}
+                returnFocusRef={detailTrigger}
+                selected={selectedSolicitud?.item ?? null}
+              />
+            }
           >
-            <BoardLaneSection
-              ariaLabel="1. Por Responder"
-              badgeClassName="bg-danger-soft text-danger"
-              dotClassName="bg-danger"
-              emptyDescription="Sin solicitudes ingresadas para los filtros actuales."
-              emptyTitle="Sin pendientes"
-              lane={pendingLane}
-              onLoadMore={() => void loadMoreStage("pending")}
-              onOpenTable={() => onApplyStatusAndOpenSolicitudes("Ingresada")}
-              renderCard={(row) => {
-                const plazo = resolveSolicitudCompliance(row, { mode: "solicitudes" });
-                const isOverdue = plazo.code === "FDP";
-                return (
-                  <button
-                    className={cn(
-                      "w-full space-y-1.5 rounded-lg border bg-background p-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                      isOverdue ? "border-danger/45" : "border-border",
-                    )}
-                    onClick={(event) => openCardModal(event, row, "solicitudes")}
-                    type="button"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-foreground">
-                        {row.folio ?? "Sin folio"}
-                      </span>
-                      <StatusIndicator label={plazo.code} tone={plazo.tone} />
-                    </div>
-                    <TruncatedText
-                      className="truncate text-sm font-semibold text-foreground"
-                      text={row.sujetoPasivo}
+            <div
+              className={cn(
+                "lc-board-grid",
+                loading
+                  ? "opacity-65 transition-opacity duration-150 motion-reduce:transition-none"
+                  : "lc-view-enter",
+              )}
+              data-active-lane={activeLane}
+            >
+              <BoardLaneSection
+                active={activeLane === "pending"}
+                ariaLabel="1. Por Responder"
+                badgeClassName="bg-danger-soft text-danger"
+                compact={activeLane !== "none" && activeLane !== "pending"}
+                dotClassName="bg-danger"
+                emptyDescription="Sin solicitudes ingresadas para los filtros actuales."
+                emptyTitle="Sin pendientes"
+                lane={pendingLane}
+                onLoadMore={() => void loadMoreStage("pending")}
+                onOpenTable={() => onApplyStatusAndOpenSolicitudes("Ingresada")}
+                renderCard={(row) => {
+                  const plazo = resolveSolicitudCompliance(row, { mode: "solicitudes" });
+                  const isOverdue = plazo.code === "FDP";
+                  return (
+                    <BoardCard
+                      badgeLabel={plazo.code}
+                      badgeTone={plazo.tone}
+                      borderClassName={isOverdue ? "border-danger/45" : "border-border"}
+                      compact={activeLane !== "none" && activeLane !== "pending"}
+                      footerLeft={`Ing. ${formatShortDate(row.entryDate)}`}
+                      footerRight={
+                        hasValidDateValue(row.responseDeadline)
+                          ? `DDL ${plazo.detail}`
+                          : plazo.detail
+                      }
+                      footerRightTitle={plazo.tooltip}
+                      onClick={(event) => openCardModal(event, row, "solicitudes", "pending")}
+                      row={row}
+                      selected={selectedSolicitud?.item.id === row.id}
                     />
-                    <TruncatedText
-                      className="truncate text-xs text-muted-foreground"
-                      text={row.cleanPosition ?? row.position}
-                    />
-                    <TruncatedText
-                      className="line-clamp-2 text-xs text-muted-foreground"
-                      text={row.detalleMateria ?? row.materia}
-                    />
-                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 font-mono text-xs text-muted-foreground">
-                      <span>Ing. {formatShortDate(row.entryDate)}</span>
-                      <span title={plazo.tooltip}>{plazo.detail}</span>
-                    </div>
-                  </button>
-                );
-              }}
-              title="1. Por Responder"
-            />
+                  );
+                }}
+                title="1. Por Responder"
+              />
 
-            <BoardLaneSection
-              ariaLabel="2. En Agenda"
-              badgeClassName="bg-primary-soft text-primary"
-              dotClassName="bg-primary"
-              emptyDescription="Sin audiencias aceptadas programadas desde hoy en adelante."
-              emptyTitle="Sin agenda próxima"
-              lane={agendaLane}
-              onLoadMore={() => void loadMoreStage("agenda")}
-              onOpenTable={() => onApplyStatusAndOpenSolicitudes("Aceptada")}
-              renderCard={(row) => {
-                const scheduledIso = row.scheduledDate?.slice(0, 10) ?? "";
-                const isToday = scheduledIso === todayIso;
-                return (
-                  <button
-                    className={cn(
-                      "w-full space-y-1.5 rounded-lg border bg-background p-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                      isToday ? "border-primary ring-1 ring-primary/30" : "border-border",
-                    )}
-                    onClick={(event) => openCardModal(event, row, "solicitudes")}
-                    type="button"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-foreground">
-                        {row.folio ?? "Sin folio"}
-                      </span>
-                      <StatusIndicator
-                        label={isToday ? "HOY" : "Aceptada"}
-                        tone={isToday ? "primary" : resolveStatusTone(row.status)}
-                      />
-                    </div>
-                    <TruncatedText
-                      className="truncate text-sm font-semibold text-foreground"
-                      text={row.sujetoPasivo}
+              <BoardLaneSection
+                active={activeLane === "agenda"}
+                ariaLabel="2. En Agenda"
+                badgeClassName="bg-primary-soft text-primary"
+                compact={activeLane !== "none" && activeLane !== "agenda"}
+                dotClassName="bg-primary"
+                emptyDescription="Sin audiencias aceptadas programadas desde hoy en adelante."
+                emptyTitle="Sin agenda próxima"
+                lane={agendaLane}
+                onLoadMore={() => void loadMoreStage("agenda")}
+                onOpenTable={() => onApplyStatusAndOpenSolicitudes("Aceptada")}
+                renderCard={(row) => {
+                  const scheduledIso = row.scheduledDate?.slice(0, 10) ?? "";
+                  const isToday = scheduledIso === todayIso;
+                  return (
+                    <BoardCard
+                      badgeLabel={isToday ? "HOY" : "Aceptada"}
+                      badgeTone={isToday ? "primary" : resolveStatusTone(row.status)}
+                      borderClassName={
+                        isToday ? "border-primary ring-1 ring-primary/30" : "border-border"
+                      }
+                      compact={activeLane !== "none" && activeLane !== "agenda"}
+                      footerLeft={`Ag. ${formatShortDate(row.scheduledDate)}`}
+                      footerRight={formatTimeLabel(row.scheduledDate)}
+                      onClick={(event) => openCardModal(event, row, "solicitudes", "agenda")}
+                      row={row}
+                      selected={selectedSolicitud?.item.id === row.id}
                     />
-                    <TruncatedText
-                      className="truncate text-xs text-muted-foreground"
-                      text={row.cleanPosition ?? row.position}
-                    />
-                    <TruncatedText
-                      className="line-clamp-2 text-xs text-muted-foreground"
-                      text={row.sujetoActivo ?? row.represented}
-                    />
-                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 font-mono text-xs text-muted-foreground">
-                      <span>Ag. {formatShortDate(row.scheduledDate)}</span>
-                      <span>{formatTimeLabel(row.scheduledDate)}</span>
-                    </div>
-                  </button>
-                );
-              }}
-              title="2. En Agenda"
-            />
+                  );
+                }}
+                title="2. En Agenda"
+              />
 
-            <BoardLaneSection
-              ariaLabel="3. Suspendidas"
-              badgeClassName="bg-warning-soft text-warning-strong"
-              dotClassName="bg-warning"
-              emptyDescription="Sin audiencias suspendidas en espera de reagendamiento."
-              emptyTitle="Sin suspendidas"
-              lane={suspendedLane}
-              onLoadMore={() => void loadMoreStage("suspended")}
-              onOpenTable={() => onApplyStatusAndOpenSolicitudes("Suspendida")}
-              renderCard={(row) => {
-                const plazo = resolveSolicitudCompliance(row, { mode: "solicitudes" });
-                return (
-                  <button
-                    className="w-full space-y-1.5 rounded-lg border border-warning/45 bg-background p-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                    onClick={(event) => openCardModal(event, row, "solicitudes")}
-                    type="button"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-foreground">
-                        {row.folio ?? "Sin folio"}
-                      </span>
-                      <StatusIndicator label={row.status ?? "Suspendida"} tone="warning" />
-                    </div>
-                    <TruncatedText
-                      className="truncate text-sm font-semibold text-foreground"
-                      text={row.sujetoPasivo}
+              <BoardLaneSection
+                active={activeLane === "suspended"}
+                ariaLabel="3. Suspendidas"
+                badgeClassName="bg-warning-soft text-warning-strong"
+                compact={activeLane !== "none" && activeLane !== "suspended"}
+                dotClassName="bg-warning"
+                emptyDescription="Sin audiencias suspendidas en espera de reagendamiento."
+                emptyTitle="Sin suspendidas"
+                lane={suspendedLane}
+                onLoadMore={() => void loadMoreStage("suspended")}
+                onOpenTable={() => onApplyStatusAndOpenSolicitudes("Suspendida")}
+                renderCard={(row) => {
+                  const plazo = resolveSolicitudCompliance(row, { mode: "solicitudes" });
+                  return (
+                    <BoardCard
+                      badgeLabel={row.status ?? "Suspendida"}
+                      badgeTone="warning"
+                      borderClassName="border-warning/45"
+                      compact={activeLane !== "none" && activeLane !== "suspended"}
+                      footerLeft={`Ing. ${formatShortDate(row.entryDate)}`}
+                      footerRight={plazo.code}
+                      footerRightTitle={plazo.tooltip}
+                      onClick={(event) => openCardModal(event, row, "solicitudes", "suspended")}
+                      row={row}
+                      selected={selectedSolicitud?.item.id === row.id}
                     />
-                    <TruncatedText
-                      className="truncate text-xs text-muted-foreground"
-                      text={row.cleanPosition ?? row.position}
-                    />
-                    <TruncatedText
-                      className="line-clamp-2 text-xs text-muted-foreground"
-                      text={row.detalleMateria ?? row.materia}
-                    />
-                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 font-mono text-xs text-muted-foreground">
-                      <span>Ing. {formatShortDate(row.entryDate)}</span>
-                      <span title={plazo.tooltip}>{plazo.code}</span>
-                    </div>
-                  </button>
-                );
-              }}
-              title="3. Suspendidas"
-            />
+                  );
+                }}
+                title="3. Suspendidas"
+              />
 
-            <BoardLaneSection
-              ariaLabel="4. Por Publicar"
-              badgeClassName="bg-info-soft text-info"
-              dotClassName="bg-info"
-              emptyDescription="Sin audiencias anteriores pendientes de publicación."
-              emptyTitle="Al día"
-              lane={toPublishLane}
-              onLoadMore={() => void loadMoreStage("toPublish")}
-              onOpenTable={onNavigatePorPublicar}
-              renderCard={(row) => {
-                const plazo = resolveSolicitudCompliance(row, { mode: "por-publicar" });
-                const isOverdue = plazo.detail.includes("(-");
-                return (
-                  <button
-                    className={cn(
-                      "w-full space-y-1.5 rounded-lg border bg-background p-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
-                      isOverdue ? "border-danger/45" : "border-border",
-                    )}
-                    onClick={(event) => openCardModal(event, row, "por-publicar")}
-                    type="button"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-foreground">
-                        {row.folio ?? "Sin folio"}
-                      </span>
-                      <StatusIndicator
-                        label={isOverdue ? "FDP Pub." : "Por publicar"}
-                        tone={isOverdue ? "danger" : "warning"}
-                      />
-                    </div>
-                    <TruncatedText
-                      className="truncate text-sm font-semibold text-foreground"
-                      text={row.sujetoPasivo}
+              <BoardLaneSection
+                active={activeLane === "toPublish"}
+                ariaLabel="4. Por Publicar"
+                badgeClassName="bg-info-soft text-info"
+                compact={activeLane !== "none" && activeLane !== "toPublish"}
+                dotClassName="bg-info"
+                emptyDescription="Sin audiencias anteriores pendientes de publicación."
+                emptyTitle="Al día"
+                lane={toPublishLane}
+                onLoadMore={() => void loadMoreStage("toPublish")}
+                onOpenTable={onNavigatePorPublicar}
+                renderCard={(row) => {
+                  const plazo = resolveSolicitudCompliance(row, { mode: "por-publicar" });
+                  const isOverdue = plazo.code === "FDP";
+                  return (
+                    <BoardCard
+                      badgeLabel={isOverdue ? "FDP Pub." : "Por publicar"}
+                      badgeTone={isOverdue ? "danger" : "warning"}
+                      borderClassName={isOverdue ? "border-danger/45" : "border-border"}
+                      compact={activeLane !== "none" && activeLane !== "toPublish"}
+                      footerLeft={`Ag. ${formatShortDate(row.scheduledDate)}`}
+                      footerRight={plazo.detail}
+                      footerRightTitle={plazo.tooltip}
+                      onClick={(event) => openCardModal(event, row, "por-publicar", "toPublish")}
+                      row={row}
+                      selected={selectedSolicitud?.item.id === row.id}
                     />
-                    <TruncatedText
-                      className="truncate text-xs text-muted-foreground"
-                      text={row.cleanPosition ?? row.position}
-                    />
-                    <TruncatedText
-                      className="line-clamp-2 text-xs text-muted-foreground"
-                      text={row.detalleMateria ?? row.materia}
-                    />
-                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 font-mono text-xs text-muted-foreground">
-                      <span>Ag. {formatShortDate(row.scheduledDate)}</span>
-                      <span title={plazo.tooltip}>{plazo.detail}</span>
-                    </div>
-                  </button>
-                );
-              }}
-              title="4. Por Publicar"
-            />
-          </div>
-        </UniversalMasterDetail>
+                  );
+                }}
+                title="4. Por Publicar"
+              />
+            </div>
+          </UniversalMasterDetail>
+        </>
       )}
     </div>
   );

@@ -2,6 +2,7 @@ import { cn, notify } from "@lobbycontrol/ui";
 import { Check, Copy } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { copyTextToClipboard } from "./copy-to-clipboard";
+import { formatDisplayFolio } from "./status-semantics";
 
 /** Propiedades de {@link CopyableFolio}. */
 export interface CopyableFolioProps {
@@ -15,6 +16,8 @@ export interface CopyableFolioProps {
   readonly showIdleIcon?: boolean | undefined;
   /** Renderiza únicamente el botón con ícono sin texto visible del folio. */
   readonly iconOnly?: boolean | undefined;
+  /** Muestra el folio completo incluyendo su prefijo cuando está disponible. */
+  readonly showFull?: boolean | undefined;
 }
 
 /**
@@ -31,12 +34,14 @@ export function CopyableFolio({
   fallback = "Sin folio",
   folio,
   iconOnly = false,
+  showFull = false,
   showIdleIcon = false,
   stopPropagation = true,
 }: CopyableFolioProps) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
   const clean = folio?.trim() ?? "";
+  const displayText = showFull ? clean : formatDisplayFolio(clean, fallback);
 
   useEffect(() => {
     return () => {
@@ -80,7 +85,7 @@ export function CopyableFolio({
       className={cn(
         iconOnly
           ? "inline-flex items-center justify-center rounded p-1 text-muted-foreground transition-all duration-150 hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          : "group/folio -mx-1 inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-left font-mono font-bold text-foreground transition-all duration-150 hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+          : "group/folio -mx-1 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-left font-mono font-bold text-foreground transition-all duration-150 hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
         copied && "bg-success-soft text-success-strong",
         className,
       )}
@@ -88,7 +93,7 @@ export function CopyableFolio({
       title={copied ? `Copiado: ${clean}` : `Copiar folio ${clean}`}
       type="button"
     >
-      {iconOnly ? null : <span className="truncate">{clean}</span>}
+      {iconOnly ? null : <span className="whitespace-nowrap">{displayText}</span>}
       {copied ? (
         <Check aria-hidden="true" className="lc-pop-in size-3 shrink-0 text-success-strong" />
       ) : (

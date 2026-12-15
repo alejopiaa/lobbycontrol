@@ -42,7 +42,10 @@ export function SessionGate({ children }: { readonly children: ReactNode }) {
               Reintentar
             </Button>
           }
-          description="El directorio de usuarios local no está disponible o requiere sincronización."
+          description={
+            error?.message ??
+            "El directorio de usuarios local no está disponible o requiere sincronización."
+          }
           title="Directorio no disponible"
         />
       </main>
@@ -65,7 +68,7 @@ export function SessionGate({ children }: { readonly children: ReactNode }) {
     );
   }
 
-  if (!session) {
+  if (status !== "authenticated" || !session) {
     return (
       <main className="relative grid min-h-screen place-items-center bg-background p-6">
         <div className="absolute right-6 top-6">

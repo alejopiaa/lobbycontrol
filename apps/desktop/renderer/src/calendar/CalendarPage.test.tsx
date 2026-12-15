@@ -26,6 +26,7 @@ const item: CalendarEvent = {
   materia: "Ciudad",
   detalleMateria: "Plan regulador",
   status: "Aceptada",
+  responseDate: "2026-11-06",
   current: true,
   published: false,
   publishedAt: null,
@@ -70,20 +71,26 @@ describe("calendario de solo lectura", () => {
       { timeout: 4000 },
     );
     expect(observed[0]).toMatchObject({ startDate: "2026-10-26", endDate: "2026-12-06" });
+    expect(screen.queryByText(/registros/i)).toBeNull();
 
     const inspector = screen.getByRole("complementary", { name: "Dossier de audiencia" });
     expect(inspector).toBeVisible();
-    expect(within(inspector).getByText("Audiencia F-102")).toBeVisible();
-    expect(within(inspector).getByText("Fecha y hora de agenda")).toBeVisible();
-    expect(within(inspector).getByText("Publicación")).toBeVisible();
-    expect(within(inspector).getByText("Pendiente de publicación")).toBeVisible();
-    expect(within(inspector).getByText("Lím. 20-11-2099")).toBeVisible();
+    expect(within(inspector).getByRole("heading", { name: "F-102" })).toBeVisible();
+    expect(within(inspector).getByText("Persona Uno")).toBeVisible();
+    expect(within(inspector).getByText("10-11-2026 · 09:00 hrs")).toBeVisible();
+    expect(within(inspector).getByText("Fecha de respuesta")).toBeVisible();
+    expect(within(inspector).getByText("06-11-2026")).toBeVisible();
+    expect(within(inspector).getAllByText("Por publicar")).toHaveLength(1);
+    expect(within(inspector).getByText("Límite de publicación")).toBeVisible();
+    expect(within(inspector).getByText("20-11-2099")).toBeVisible();
+    expect(within(inspector).getByText("10-11-2026 · 09:00 hrs · DDL 20-11-2099")).toBeVisible();
     expect(within(inspector).queryByText("Sujeto pasivo vigente")).toBeNull();
     expect(within(inspector).queryByText("Vigencia")).toBeNull();
     expect(within(inspector).getByText("Especificación de la materia")).toBeVisible();
     expect(within(inspector).getByText("Plan regulador")).toBeVisible();
     expect(within(inspector).getByText(/Clasificación:/i)).toBeVisible();
     expect(within(inspector).getByText(/Ciudad/i)).toBeVisible();
+    expect(within(inspector).getByRole("button", { name: "Ver en PLDL" })).toBeVisible();
 
     await user.type(screen.getByPlaceholderText("Folio, Sujeto Pasivo o Solicitante"), "director");
     await waitFor(() => expect(observed.at(-1)?.search).toBe("director"));
@@ -101,16 +108,21 @@ describe("calendario de solo lectura", () => {
     const weekCard = await screen.findByRole("button", { name: /09:00 · F-102 · Persona Uno/i });
     expect(weekCard).toBeVisible();
     expect(weekCard).toHaveTextContent("F-102");
-    expect(screen.getByRole("complementary", { name: "Dossier de audiencia" })).toBeVisible();
+    const weekInspector = screen.getByRole("complementary", { name: "Dossier de audiencia" });
+    expect(weekInspector).toBeVisible();
+    expect(within(weekInspector).getByText("Fecha de respuesta")).toBeVisible();
+    expect(within(weekInspector).getByText("06-11-2026")).toBeVisible();
 
     await user.click(screen.getByRole("tab", { name: "Día" }));
-    expect(
-      await screen.findByRole("complementary", { name: "Dossier de audiencia" }),
-    ).toBeVisible();
+    const dayInspector = await screen.findByRole("complementary", { name: "Dossier de audiencia" });
+    expect(dayInspector).toBeVisible();
+    expect(within(dayInspector).getByText("Fecha de respuesta")).toBeVisible();
+    expect(within(dayInspector).getByText("06-11-2026")).toBeVisible();
+    expect(screen.queryByText(/Hora · Sujeto Pasivo \/ Materia/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /Abrir ficha/i })).toBeNull();
   });
 
-  it("muestra hasta 3 tarjetas limpias de 2 líneas con folio por día en Mes y navega las excedentes en el panel sin modales", async () => {
+  it("muestra hasta 3 tarjetas compactas de 1 línea con folio por día en Mes y navega las excedentes en el panel sin modales", async () => {
     const user = userEvent.setup();
     const dayEvents: CalendarEvent[] = [
       {
@@ -157,7 +169,7 @@ describe("calendario de solo lectura", () => {
     ).toBeVisible();
     const thirdCard = screen.getByRole("button", { name: /11:00 · F-203 · Sujeto Tres/i });
     expect(thirdCard).toBeVisible();
-    expect(thirdCard).toHaveTextContent("F-203");
+    expect(thirdCard).toHaveTextContent("Sujeto Tres");
     expect(screen.queryByRole("button", { name: /12:00 · F-204 · Sujeto Cuatro/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /15:00 · F-205 · Sujeto Cinco/i })).toBeNull();
 
@@ -167,13 +179,20 @@ describe("calendario de solo lectura", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     const inspector = screen.getByRole("complementary", { name: "Dossier de audiencia" });
     expect(within(inspector).getByText("Todas las audiencias del día")).toBeVisible();
-    expect(within(inspector).getByText("Audiencia F-201")).toBeVisible();
+    expect(within(inspector).getByText("F-201")).toBeVisible();
     expect(within(inspector).getByText("Sujeto Cinco")).toBeVisible();
 
     await user.click(
       within(inspector).getByRole("button", { name: "Siguiente audiencia del día" }),
     );
-    expect(within(inspector).getByText("Audiencia F-202")).toBeVisible();
+    expect(within(inspector).getByText("F-202")).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Día" }));
+    const dayInspector = screen.getByRole("complementary", { name: "Dossier de audiencia" });
+    expect(within(dayInspector).queryByText("Todas las audiencias del día")).toBeNull();
+    expect(within(dayInspector).getByText("2 / 5")).toBeVisible();
+    await user.click(within(dayInspector).getByRole("button", { name: "Siguiente registro" }));
+    expect(within(dayInspector).getByText("F-203")).toBeVisible();
   });
 
   it("muestra estado Publicada con fecha en el panel cuando la audiencia ya fue publicada", async () => {
@@ -191,10 +210,11 @@ describe("calendario de solo lectura", () => {
     );
 
     const inspector = await screen.findByRole("complementary", { name: "Dossier de audiencia" });
-    expect(within(inspector).getByText("Audiencia F-301")).toBeVisible();
-    expect(within(inspector).getByText("Publicación")).toBeVisible();
+    expect(within(inspector).getByText("F-301")).toBeVisible();
     expect(within(inspector).getByText("Publicada")).toBeVisible();
-    expect(within(inspector).getByText("Publicada el 12-11-2026")).toBeVisible();
+    expect(within(inspector).getByText("Fecha de publicación")).toBeVisible();
+    expect(within(inspector).getByText("12-11-2026")).toBeVisible();
+    expect(within(inspector).getByText(/Publicada el 12-11-2026/)).toBeVisible();
     expect(within(inspector).queryByText("Sujeto pasivo vigente")).toBeNull();
   });
 
@@ -272,5 +292,77 @@ describe("calendario de solo lectura", () => {
     expect(
       await screen.findByRole("complementary", { name: "Dossier de audiencia" }),
     ).toBeVisible();
+  });
+
+  it("muestra tarjeta de próxima reunión solo cuando HOY no tiene audiencias y permite ir a ella", async () => {
+    const user = userEvent.setup();
+    const today = new Date();
+    const futureDate = new Date(today);
+    futureDate.setDate(futureDate.getDate() + 2);
+    const futureIso = `${futureDate.getFullYear()}-${String(futureDate.getMonth() + 1).padStart(
+      2,
+      "0",
+    )}-${String(futureDate.getDate()).padStart(2, "0")}`;
+    const otherEmptyDate = new Date(today);
+    otherEmptyDate.setDate(otherEmptyDate.getDate() + 1);
+
+    const futureEvent: CalendarEvent = {
+      ...item,
+      id: "future-1",
+      folio: "F-909",
+      scheduledAt: `${futureIso} 10:30`,
+      sujetoPasivo: "Autoridad Futura",
+    };
+
+    const mockService = new CalendarApplicationService({
+      list: async (input) =>
+        input.endDate >= futureIso && input.startDate <= futureIso
+          ? ok({ items: [futureEvent] })
+          : ok({ items: [] }),
+    });
+
+    const firstRender = render(
+      <MemoryRouter initialEntries={["/calendario?tab=dia"]}>
+        <AppProviders>
+          <SessionProvider service={testSessionService()}>
+            <SessionGate>
+              <CalendarPage initialDate={otherEmptyDate} service={mockService} />
+            </SessionGate>
+          </SessionProvider>
+        </AppProviders>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Día sin audiencias" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Próxima reunión programada" })).toBeNull();
+    firstRender.unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/calendario?tab=dia"]}>
+        <AppProviders>
+          <SessionProvider service={testSessionService()}>
+            <SessionGate>
+              <CalendarPage initialDate={today} service={mockService} />
+            </SessionGate>
+          </SessionProvider>
+        </AppProviders>
+      </MemoryRouter>,
+    );
+
+    const previewSection = await screen.findByRole("region", {
+      name: "Próxima reunión programada",
+    });
+    expect(previewSection).toBeVisible();
+    expect(within(previewSection).getByText("F-909")).toBeVisible();
+    expect(within(previewSection).getByText("Autoridad Futura")).toBeVisible();
+
+    await user.click(within(previewSection).getByRole("button", { name: "Ir a próxima reunión" }));
+
+    const inspector = await screen.findByRole("complementary", { name: "Dossier de audiencia" });
+    expect(within(inspector).getByRole("heading", { name: "F-909" })).toBeVisible();
+    expect(within(inspector).getByText("Autoridad Futura")).toBeVisible();
+    expect(within(inspector).queryByText("Por publicar")).toBeNull();
+    expect(within(inspector).queryByText("Publicación atrasada")).toBeNull();
+    expect(within(inspector).queryByText("Pendiente de publicación")).toBeNull();
   });
 });

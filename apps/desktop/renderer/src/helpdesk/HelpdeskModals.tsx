@@ -59,6 +59,15 @@ export interface DepartmentFormState {
   readonly name: string;
 }
 
+/** Estado del diálogo de confirmación para eliminaciones destructivas en Mesa de Ayuda. */
+export interface HelpdeskConfirmModalState {
+  readonly open: boolean;
+  readonly title: string;
+  readonly description: string;
+  readonly confirmLabel: string;
+  readonly onConfirm: () => void;
+}
+
 interface HelpdeskModalsProps {
   readonly entryModalOpen: boolean;
   readonly onEntryModalChange: (open: boolean) => void;
@@ -90,8 +99,22 @@ interface HelpdeskModalsProps {
   readonly contacts: readonly HelpdeskContact[];
   readonly categories: readonly HelpdeskCatalogItem[];
   readonly departments: readonly HelpdeskDepartment[];
+  readonly confirmState?: HelpdeskConfirmModalState | null | undefined;
+  readonly onCloseConfirm?: (() => void) | undefined;
   readonly mutationErrorText?: string | null | undefined;
   readonly submitting: boolean;
+}
+
+function MutationErrorBanner({ message }: { readonly message?: string | null | undefined }) {
+  if (!message) return null;
+  return (
+    <div
+      className="rounded border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger-strong"
+      role="alert"
+    >
+      {message}
+    </div>
+  );
 }
 
 /**
@@ -104,6 +127,7 @@ export function HelpdeskModals({
   categories,
   categoryForm,
   categoryModalOpen,
+  confirmState,
   contactForm,
   contactModalOpen,
   contacts,
@@ -118,6 +142,7 @@ export function HelpdeskModals({
   mutationErrorText,
   onCategoryFormChange,
   onCategoryModalChange,
+  onCloseConfirm,
   onContactFormChange,
   onContactModalChange,
   onDepartmentFormChange,
@@ -144,14 +169,7 @@ export function HelpdeskModals({
         title={entryForm.id ? "Editar asistencia" : "Registrar nueva asistencia"}
       >
         <form className="space-y-4" onSubmit={onSubmitEntry}>
-          {mutationErrorText ? (
-            <div
-              className="rounded border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger-strong"
-              role="alert"
-            >
-              {mutationErrorText}
-            </div>
-          ) : null}
+          <MutationErrorBanner message={mutationErrorText} />
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs font-medium">
               <span>Fecha y hora</span>
@@ -302,7 +320,12 @@ export function HelpdeskModals({
             </label>
           </div>
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button onClick={() => onEntryModalChange(false)} size="sm" variant="secondary">
+            <Button
+              onClick={() => onEntryModalChange(false)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
               Cancelar
             </Button>
             <Button disabled={submitting} size="sm" type="submit">
@@ -319,6 +342,7 @@ export function HelpdeskModals({
         title={contactForm.id ? "Editar contacto" : "Nuevo contacto"}
       >
         <form className="space-y-3" onSubmit={onSubmitContact}>
+          <MutationErrorBanner message={mutationErrorText} />
           <label className="block space-y-1 text-xs font-medium">
             <span>Nombre completo</span>
             <Input
@@ -374,7 +398,12 @@ export function HelpdeskModals({
             />
           </label>
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button onClick={() => onContactModalChange(false)} size="sm" variant="secondary">
+            <Button
+              onClick={() => onContactModalChange(false)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
               Cancelar
             </Button>
             <Button disabled={submitting} size="sm" type="submit">
@@ -392,6 +421,7 @@ export function HelpdeskModals({
         title="Fusionar contactos duplicados"
       >
         <form className="space-y-3" onSubmit={onSubmitMerge}>
+          <MutationErrorBanner message={mutationErrorText} />
           <label className="block space-y-1 text-xs font-medium">
             <span>Contacto duplicado (a eliminar)</span>
             <Select
@@ -419,7 +449,12 @@ export function HelpdeskModals({
             </Select>
           </label>
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button onClick={() => onMergeModalChange(false)} size="sm" variant="secondary">
+            <Button
+              onClick={() => onMergeModalChange(false)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
               Cancelar
             </Button>
             <Button
@@ -441,6 +476,7 @@ export function HelpdeskModals({
         title={categoryForm.id ? "Editar categoría" : "Nueva categoría"}
       >
         <form className="space-y-3" onSubmit={onSubmitCategory}>
+          <MutationErrorBanner message={mutationErrorText} />
           <label className="block space-y-1 text-xs font-medium">
             <span>Nombre</span>
             <Input
@@ -461,7 +497,12 @@ export function HelpdeskModals({
             />
           </label>
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button onClick={() => onCategoryModalChange(false)} size="sm" variant="secondary">
+            <Button
+              onClick={() => onCategoryModalChange(false)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
               Cancelar
             </Button>
             <Button disabled={submitting} size="sm" type="submit">
@@ -478,6 +519,7 @@ export function HelpdeskModals({
         title={departmentForm.id ? "Editar dirección" : "Nueva dirección"}
       >
         <form className="space-y-3" onSubmit={onSubmitDepartment}>
+          <MutationErrorBanner message={mutationErrorText} />
           <label className="block space-y-1 text-xs font-medium">
             <span>Sigla</span>
             <Input
@@ -499,7 +541,12 @@ export function HelpdeskModals({
             />
           </label>
           <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button onClick={() => onDepartmentModalChange(false)} size="sm" variant="secondary">
+            <Button
+              onClick={() => onDepartmentModalChange(false)}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
               Cancelar
             </Button>
             <Button disabled={submitting} size="sm" type="submit">
@@ -507,6 +554,41 @@ export function HelpdeskModals({
             </Button>
           </div>
         </form>
+      </UniversalModalLayout>
+
+      <UniversalModalLayout
+        footer={
+          <>
+            <Button
+              disabled={submitting}
+              onClick={() => onCloseConfirm?.()}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
+              Cancelar
+            </Button>
+            <Button
+              disabled={submitting}
+              onClick={() => confirmState?.onConfirm()}
+              size="sm"
+              type="button"
+              variant="destructive"
+            >
+              {confirmState?.confirmLabel ?? "Eliminar"}
+            </Button>
+          </>
+        }
+        onOpenChange={(open) => {
+          if (!open && !submitting) onCloseConfirm?.();
+        }}
+        open={Boolean(confirmState?.open)}
+        size="md"
+        title={confirmState?.title ?? "Confirmar eliminación"}
+      >
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {confirmState?.description ?? "¿Confirmas esta eliminación?"}
+        </p>
       </UniversalModalLayout>
     </>
   );

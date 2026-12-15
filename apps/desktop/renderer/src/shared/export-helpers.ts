@@ -144,10 +144,14 @@ export async function collectFilteredRows<T>(options: {
   readonly currentPage: number;
   readonly total: number;
   readonly maxRows?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ((loaded: number, target: number) => void) | undefined;
   readonly fetchPage: (page: number, limit: number) => Promise<readonly T[]>;
 }): Promise<{ readonly items: readonly T[]; readonly truncated: boolean }> {
   const effectiveMax = options.maxRows ?? PDF_MAX_EXPORT_ROWS;
+  if (options.signal?.aborted) {
+    throw new DOMException("Exportación cancelada por el usuario.", "AbortError");
+  }
   if (options.total <= options.currentItems.length && options.currentPage === 1) {
     const truncated = options.currentItems.length > effectiveMax;
     const items = truncated ? options.currentItems.slice(0, effectiveMax) : options.currentItems;
@@ -167,6 +171,9 @@ export async function collectFilteredRows<T>(options: {
 
   // Solicita lotes de 4 páginas en paralelo para acelerar cargas grandes sin saturar IPC ni SQLite.
   for (let startPage = 1; startPage <= totalPages; startPage += 4) {
+    if (options.signal?.aborted) {
+      throw new DOMException("Exportación cancelada por el usuario.", "AbortError");
+    }
     const batchPages: number[] = [];
     for (let p = startPage; p < startPage + 4 && p <= totalPages; p += 1) {
       batchPages.push(p);
@@ -174,11 +181,16 @@ export async function collectFilteredRows<T>(options: {
     const batchResults = await Promise.all(
       batchPages.map((page) => options.fetchPage(page, EXPORT_PAGE_BATCH_SIZE)),
     );
+    if (options.signal?.aborted) {
+      throw new DOMException("Exportación cancelada por el usuario.", "AbortError");
+    }
+    let receivedRows = 0;
     for (const pageItems of batchResults) {
+      receivedRows += pageItems.length;
       collected.push(...pageItems);
     }
     options.onProgress?.(Math.min(collected.length, targetCount), targetCount);
-    if (collected.length >= targetCount) break;
+    if (collected.length >= targetCount || receivedRows === 0) break;
   }
 
   return {

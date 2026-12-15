@@ -29,14 +29,23 @@ function parseJson<T>(file: string): T {
 function writeJsonAtomic(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-  const descriptor = fs.openSync(temporary, "wx");
   try {
-    fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-    fs.fsyncSync(descriptor);
-  } finally {
-    fs.closeSync(descriptor);
+    const descriptor = fs.openSync(temporary, "wx");
+    try {
+      fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+      fs.fsyncSync(descriptor);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      // Ignora errores secundarios al limpiar el archivo temporal de instalación.
+    }
+    throw error;
   }
-  fs.renameSync(temporary, file);
 }
 
 function crashIf(
@@ -48,7 +57,7 @@ function crashIf(
   }
 }
 
-function assertGenerationId(value: string): void {
+export function assertGenerationId(value: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)) {
     throw new PersistenceError(
       "GENERATION_INVALID",
@@ -107,8 +116,11 @@ export class GenerationInstaller {
   private readonly sqlite: NodeSqliteAdapter;
   private readonly validationCache = new Map<string, CachedValidationEntry>();
 
-  public constructor(private readonly limits: PersistenceLimits = DEFAULT_PERSISTENCE_LIMITS) {
-    this.sqlite = new NodeSqliteAdapter(limits);
+  public constructor(
+    private readonly limits: PersistenceLimits = DEFAULT_PERSISTENCE_LIMITS,
+    sqlite: NodeSqliteAdapter = new NodeSqliteAdapter(limits),
+  ) {
+    this.sqlite = sqlite;
   }
 
   /** Lee el descriptor `active.json` si existe en el directorio raíz. */
@@ -166,6 +178,7 @@ export class GenerationInstaller {
       crashIf(input.crashAt, `after-${name}` as InstallationCrashPoint);
     }
 
+    this.sqlite.closeReadOnlyHandles(staging);
     await renameDirectoryWithRetry(staging, target);
     journal = Object.freeze({ ...journal, state: "generation-ready" });
     writeJsonAtomic(journalFile, journal);
@@ -182,7 +195,43 @@ export class GenerationInstaller {
     writeJsonAtomic(journalFile, journal);
     crashIf(input.crashAt, "after-switch");
     fs.rmSync(journalFile, { force: true });
+    this.pruneOldGenerations(input.rootDirectory, active.generationId);
     return active;
+  }
+
+  private pruneOldGenerations(
+    rootDirectory: string,
+    activeGenerationId: string,
+    keepRecent = 3,
+  ): void {
+    const generationsRoot = path.join(rootDirectory, "generations");
+    if (!fs.existsSync(generationsRoot)) return;
+    try {
+      const candidates = fs
+        .readdirSync(generationsRoot, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".install-"))
+        .map((entry) => {
+          const dirPath = path.join(generationsRoot, entry.name);
+          const stat = fs.statSync(dirPath);
+          return { name: entry.name, dirPath, mtimeMs: stat.mtimeMs };
+        })
+        .sort((left, right) => right.mtimeMs - left.mtimeMs);
+      const protectedNames = new Set<string>([
+        activeGenerationId,
+        ...candidates.slice(0, keepRecent).map((item) => item.name),
+      ]);
+      for (const candidate of candidates) {
+        if (protectedNames.has(candidate.name)) continue;
+        this.sqlite.closeReadOnlyHandles(candidate.dirPath);
+        try {
+          fs.rmSync(candidate.dirPath, { recursive: true, force: true });
+        } catch {
+          // Tolera bloqueos transitorios de archivo en Windows durante la poda diferida.
+        }
+      }
+    } catch {
+      // La poda es best-effort y no debe invalidar una instalación confirmada.
+    }
   }
 
   /**
@@ -206,7 +255,9 @@ export class GenerationInstaller {
         fs.rmSync(journalFile, { force: true });
         return validated;
       } catch {
-        fs.rmSync(path.join(rootDirectory, "generations", journal.generationId), {
+        const invalidDir = path.join(rootDirectory, "generations", journal.generationId);
+        this.sqlite.closeReadOnlyHandles(invalidDir);
+        fs.rmSync(invalidDir, {
           recursive: true,
           force: true,
         });
@@ -219,11 +270,15 @@ export class GenerationInstaller {
     }
 
     const generations = path.join(rootDirectory, "generations");
-    fs.rmSync(path.join(generations, `.install-${journal.generationId}`), {
+    const stagingDir = path.join(generations, `.install-${journal.generationId}`);
+    const targetDir = path.join(generations, journal.generationId);
+    this.sqlite.closeReadOnlyHandles(stagingDir);
+    this.sqlite.closeReadOnlyHandles(targetDir);
+    fs.rmSync(stagingDir, {
       recursive: true,
       force: true,
     });
-    fs.rmSync(path.join(generations, journal.generationId), { recursive: true, force: true });
+    fs.rmSync(targetDir, { recursive: true, force: true });
     const activeFile = path.join(rootDirectory, "active.json");
     if (journal.previous) writeJsonAtomic(activeFile, journal.previous);
     else fs.rmSync(activeFile, { force: true });

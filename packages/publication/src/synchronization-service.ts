@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -55,7 +56,7 @@ export class SnapshotSynchronizationService {
     await fs.promises.mkdir(input.stagingDirectory, { recursive: true });
     const compressedFile = path.join(
       input.stagingDirectory,
-      `${manifest.operationId}.download.db.gz`,
+      `${manifest.operationId}.${crypto.randomUUID()}.download.db.gz`,
     );
     try {
       await this.transport.downloadBinary(input.kind, manifest.fileName, compressedFile, signal);
@@ -72,7 +73,7 @@ export class SnapshotSynchronizationService {
         confirmed: true,
       });
     } finally {
-      await fs.promises.rm(compressedFile, { force: true });
+      await fs.promises.rm(compressedFile, { force: true }).catch(() => undefined);
     }
   }
 }

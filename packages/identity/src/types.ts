@@ -66,7 +66,10 @@ export interface IdentityProvider {
 
 /** Puerto para validar pertenencia al directorio local y resolver cambios de representación. */
 export interface IdentityAuthorizer {
-  authorize(account: AuthenticatedAccount): Promise<InternalAuthorization | null>;
+  authorize(
+    account: AuthenticatedAccount,
+    signal?: AbortSignal,
+  ): Promise<InternalAuthorization | null>;
   listRepresentations(
     account: AuthenticatedAccount,
     authorization: InternalAuthorization,

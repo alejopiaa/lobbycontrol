@@ -20,6 +20,14 @@ export interface ChileHolidayMonthDay {
   readonly d: number;
 }
 
+const MAX_CACHED_HOLIDAY_YEARS = 512;
+const holidaysCache = new Map<number, readonly ChileHolidayMonthDay[]>();
+const holidayKeysCache = new Map<number, ReadonlySet<number>>();
+
+function encodeHolidayKey(month: number, day: number): number {
+  return month * 32 + day;
+}
+
 /**
  * Calcula todos los días inhábiles del calendario de feriados en Chile para un año dado.
  *
@@ -27,6 +35,8 @@ export interface ChileHolidayMonthDay {
  * @returns Colección de pares mes/día en formato UTC incluyendo feriados fijos, móviles y traslados.
  */
 export function getChileHolidaysForYear(y: number): readonly ChileHolidayMonthDay[] {
+  const cached = Number.isSafeInteger(y) ? holidaysCache.get(y) : undefined;
+  if (cached) return cached;
   const holidays: ChileHolidayMonthDay[] = [
     { m: 0, d: 1 },
     { m: 4, d: 1 },
@@ -91,7 +101,19 @@ export function getChileHolidaysForYear(y: number): readonly ChileHolidayMonthDa
   if (evanDayOfWeek === 2) holidays.push({ m: 9, d: 27 });
   else if (evanDayOfWeek === 3) holidays.push({ m: 10, d: 2 });
   else holidays.push({ m: 9, d: 31 });
-  return holidays;
+  const frozen = Object.freeze(holidays.map((item) => Object.freeze({ m: item.m, d: item.d })));
+  if (Number.isSafeInteger(y)) {
+    if (holidaysCache.size >= MAX_CACHED_HOLIDAY_YEARS) {
+      const oldestYear = holidaysCache.keys().next().value;
+      if (oldestYear !== undefined) {
+        holidaysCache.delete(oldestYear);
+        holidayKeysCache.delete(oldestYear);
+      }
+    }
+    holidaysCache.set(y, frozen);
+    holidayKeysCache.set(y, new Set(frozen.map((item) => encodeHolidayKey(item.m, item.d))));
+  }
+  return frozen;
 }
 
 /**
@@ -105,7 +127,15 @@ export function isChileanHoliday(date: Date): boolean {
   const y = date.getUTCFullYear();
   const m = date.getUTCMonth();
   const d = date.getUTCDate();
-  return getChileHolidaysForYear(y).some((h) => h.m === m && h.d === d);
+  if (!Number.isSafeInteger(y)) {
+    return getChileHolidaysForYear(y).some((h) => h.m === m && h.d === d);
+  }
+  let keys = holidayKeysCache.get(y);
+  if (!keys) {
+    getChileHolidaysForYear(y);
+    keys = holidayKeysCache.get(y);
+  }
+  return keys ? keys.has(encodeHolidayKey(m, d)) : false;
 }
 
 /**

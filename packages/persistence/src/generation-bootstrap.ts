@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { GenerationInstaller } from "./generation-installer.js";
+import { assertGenerationId, GenerationInstaller } from "./generation-installer.js";
 import { NodeSqliteAdapter } from "./sqlite-adapter.js";
 import {
   DATABASE_NAMES,
@@ -117,14 +117,23 @@ export interface RollbackGenerationReceipt {
 function writeJsonAtomic(filePath: string, payload: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${crypto.randomUUID()}.tmp`;
-  const fd = fs.openSync(tempPath, "wx");
   try {
-    fs.writeFileSync(fd, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+    const fd = fs.openSync(tempPath, "wx");
+    try {
+      fs.writeFileSync(fd, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    try {
+      fs.rmSync(tempPath, { force: true });
+    } catch {
+      // Ignora errores secundarios al limpiar el archivo temporal de recibo.
+    }
+    throw error;
   }
-  fs.renameSync(tempPath, filePath);
 }
 
 function readTableCounts(filePath: string): TableCountSnapshot {
@@ -337,6 +346,7 @@ export class GenerationBootstrapper {
    * @returns Recibo con hashes, digests, conteos de tablas y descriptor de generación activa.
    */
   public async bootstrap(input: BootstrapGenerationInput): Promise<BootstrapGenerationReceipt> {
+    assertGenerationId(input.generationId);
     const recovered = this.generations.recover(input.rootDirectory);
     if (recovered) {
       if (input.idempotent && recovered.generationId === input.generationId) {
@@ -495,6 +505,7 @@ export class GenerationBootstrapper {
    * @returns Recibo con el identificador previo y la generación restaurada.
    */
   public rollback(input: RollbackGenerationInput): RollbackGenerationReceipt {
+    assertGenerationId(input.targetGenerationId);
     const previous = this.generations.recover(input.rootDirectory);
     const targetDir = path.join(input.rootDirectory, "generations", input.targetGenerationId);
     if (!fs.existsSync(targetDir)) {

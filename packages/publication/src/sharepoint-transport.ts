@@ -133,6 +133,16 @@ function parseManifest(value: unknown, kind: SnapshotKind): SnapshotManifest {
   return value as unknown as SnapshotManifest;
 }
 
+const MAX_ODATA_PAGES = 200;
+
+function extractNextLink(body: Record<string, unknown>): unknown {
+  return (
+    body["odata.nextLink"] ??
+    body["@odata.nextLink"] ??
+    (isRecord(body.d) ? body.d.__next : undefined)
+  );
+}
+
 abstract class SharePointTransportBase {
   protected readonly configuration: Readonly<SharePointPublicationConfiguration> & {
     readonly siteUrl: string;
@@ -151,6 +161,39 @@ abstract class SharePointTransportBase {
 
   protected folder(folderPath = this.configuration.folderServerRelativeUrl): string {
     return `web/GetFolderByServerRelativeUrl('${escapeOData(folderPath)}')`;
+  }
+
+  protected validateNextLink(rawNextLink: unknown): string | null {
+    if (rawNextLink === undefined || rawNextLink === null || rawNextLink === "") return null;
+    if (typeof rawNextLink !== "string") {
+      throw new PublicationError(
+        "PUBLICATION_REMOTE_INVALID",
+        "SharePoint devolvió un enlace de paginación inválido.",
+      );
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawNextLink);
+    } catch {
+      throw new PublicationError(
+        "PUBLICATION_REMOTE_INVALID",
+        "SharePoint devolvió un enlace de paginación inválido.",
+      );
+    }
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.origin !== this.configuration.siteOrigin ||
+      parsed.username ||
+      parsed.password ||
+      !parsed.pathname.includes("/_api/") ||
+      parsed.pathname.split("/").some((segment) => segment === "." || segment === "..")
+    ) {
+      throw new PublicationError(
+        "PUBLICATION_REMOTE_INVALID",
+        "El enlace de paginación remoto no es válido.",
+      );
+    }
+    return parsed.toString();
   }
 
   protected async fetchJsonFile(
@@ -327,7 +370,9 @@ export class SharePointSnapshotTransport
         signal,
       });
     } catch (error) {
-      await fs.promises.rm(destinationFile, { force: true });
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== "EEXIST") {
+        await fs.promises.rm(destinationFile, { force: true }).catch(() => undefined);
+      }
       throw error;
     }
   }
@@ -350,14 +395,19 @@ export class SharePointSnapshotTransport
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
-        "If-Match": expectedEtag,
-        ...(expectedEtag === "*" ? {} : { "X-HTTP-Method": "PUT" }),
+        ...(expectedEtag === "*" ? {} : { "If-Match": expectedEtag, "X-HTTP-Method": "PUT" }),
         "X-LobbyControl-Operation-Id": manifest.operationId,
       },
       body: bytes,
       signal,
     });
-    if (response.status === 409 || response.status === 412) return null;
+    if (
+      response.status === 409 ||
+      response.status === 412 ||
+      (expectedEtag === "*" && response.status === 400)
+    ) {
+      return null;
+    }
     if (!response.ok) throw await publicHttpError(response);
     const confirmed = await this.readHead(kind, signal);
     return Object.freeze({ etag: confirmed.etag });
@@ -387,28 +437,42 @@ export class SharePointSnapshotTransport
 
   public async listBinaries(kind: SnapshotKind, signal: AbortSignal): Promise<readonly string[]> {
     const filter = encodeURIComponent(`startswith(Name,'${kind}_')`);
-    const response = await this.fetch.request(
-      this.api(`${this.folder()}/Files?$select=Name&$filter=${filter}`),
-      { method: "GET", headers: { Accept: "application/json;odata=nometadata" }, signal },
-    );
-    if (!response.ok) throw await publicHttpError(response);
-    const value: unknown = await response.json();
-    const rawFiles = isRecord(value)
-      ? Array.isArray(value.value)
-        ? value.value
-        : isRecord(value.d) && Array.isArray(value.d.results)
-          ? value.d.results
-          : null
-      : null;
-    if (!rawFiles) {
-      throw new PublicationError(
-        "PUBLICATION_REMOTE_INVALID",
-        "SharePoint devolvió una lista inválida.",
-      );
+    let nextUrl: string | null = this.api(`${this.folder()}/Files?$select=Name&$filter=${filter}`);
+    const seenUrls = new Set<string>();
+    const names: string[] = [];
+    while (nextUrl) {
+      if (seenUrls.has(nextUrl) || seenUrls.size >= MAX_ODATA_PAGES) {
+        throw new PublicationError("PUBLICATION_REMOTE_INVALID", "Paginación SharePoint cíclica.");
+      }
+      seenUrls.add(nextUrl);
+      const response = await this.fetch.request(nextUrl, {
+        method: "GET",
+        headers: { Accept: "application/json;odata=nometadata" },
+        signal,
+      });
+      if (!response.ok) throw await publicHttpError(response);
+      const value: unknown = await response.json();
+      const rawFiles = isRecord(value)
+        ? Array.isArray(value.value)
+          ? value.value
+          : isRecord(value.d) && Array.isArray(value.d.results)
+            ? value.d.results
+            : null
+        : null;
+      if (!rawFiles || !isRecord(value)) {
+        throw new PublicationError(
+          "PUBLICATION_REMOTE_INVALID",
+          "SharePoint devolvió una lista inválida.",
+        );
+      }
+      for (const item of rawFiles) {
+        if (isRecord(item) && typeof item.Name === "string") {
+          names.push(item.Name);
+        }
+      }
+      nextUrl = this.validateNextLink(extractNextLink(value));
     }
-    return rawFiles.flatMap((item) =>
-      isRecord(item) && typeof item.Name === "string" ? [item.Name] : [],
-    );
+    return names;
   }
 }
 
@@ -682,7 +746,7 @@ export class SharePointListMutationTransport<TPayload>
     const items: RemoteMutationRecord[] = [];
     const seenUrls = new Set<string>();
     while (nextUrl) {
-      if (seenUrls.has(nextUrl)) {
+      if (seenUrls.has(nextUrl) || seenUrls.size >= MAX_ODATA_PAGES) {
         throw new PublicationError("PUBLICATION_REMOTE_INVALID", "Paginación SharePoint cíclica.");
       }
       seenUrls.add(nextUrl);
@@ -691,7 +755,14 @@ export class SharePointListMutationTransport<TPayload>
         headers: { Accept: "application/json;odata=minimalmetadata" },
         signal,
       });
-      if (response.status === 404) return [];
+      if (response.status === 404) {
+        if (seenUrls.size === 1) return [];
+        throw new PublicationError(
+          "PUBLICATION_REMOTE_INVALID",
+          "Una página de mutaciones remotas dejó de estar disponible.",
+          true,
+        );
+      }
       if (!response.ok) throw await publicHttpError(response);
       const body: unknown = await response.json();
       if (!isRecord(body)) {
@@ -749,6 +820,13 @@ export class SharePointListMutationTransport<TPayload>
         });
       }
       for (const [index, row] of validRows.entries()) {
+        const resolvedEtag = resolvedEtags[index];
+        if (!resolvedEtag) {
+          throw new PublicationError(
+            "PUBLICATION_REMOTE_INVALID",
+            "SharePoint devolvió un registro sin ETag.",
+          );
+        }
         items.push(
           Object.freeze({
             operationId: row.OperationId,
@@ -759,14 +837,12 @@ export class SharePointListMutationTransport<TPayload>
                 : `${row.Collection}:${row.EntityId}`,
             entityId: row.EntityId,
             payloadJson: row.PayloadJson,
-            etag: resolvedEtags[index] ?? '"1"',
+            etag: resolvedEtag,
             committedAt: row.CommittedAt,
           }),
         );
       }
-      const candidateNext = body["odata.nextLink"] ?? body["@odata.nextLink"];
-      nextUrl =
-        typeof candidateNext === "string" && candidateNext.length > 0 ? candidateNext : null;
+      nextUrl = this.validateNextLink(extractNextLink(body));
     }
     return Object.freeze(items);
   }
@@ -967,7 +1043,7 @@ export class SharePointFolderMutationTransport<TPayload>
     if (!response.ok) throw await publicHttpError(response);
   }
 
-  public async findOperation(
+  private async findOperationReceipt(
     operationId: string,
     signal: AbortSignal,
   ): Promise<MutationReceipt | null> {
@@ -976,37 +1052,78 @@ export class SharePointFolderMutationTransport<TPayload>
     return file.exists ? parseOperationReceipt(file.value) : null;
   }
 
+  public async findOperation(
+    operationId: string,
+    signal: AbortSignal,
+  ): Promise<MutationReceipt | null> {
+    const direct = await this.findOperationReceipt(operationId, signal);
+    if (direct) return direct;
+    // Si el archivo de recibo faltó tras guardar `ent_*.json`, busca el operationId directamente en las entidades.
+    for (const entity of await this.listEntities(signal)) {
+      if (entity.record.operationId !== operationId) continue;
+      const recovered = Object.freeze({
+        operationId: entity.record.operationId,
+        collection: entity.record.collection,
+        entityId: entity.record.entityId,
+        etag: entity.etag,
+        committedAt: entity.record.committedAt,
+      });
+      await this.writeOperationReceipt(recovered, signal).catch(() => undefined);
+      return recovered;
+    }
+    return null;
+  }
+
   public async listEntities(
     signal: AbortSignal,
   ): Promise<readonly { readonly etag: string; readonly record: FolderMutationEntityRecord }[]> {
     const filter = encodeURIComponent("startswith(Name,'ent_')");
-    const response = await this.fetch.request(
-      this.api(`${this.folder(this.mutationsFolderPath())}/Files?$select=Name&$filter=${filter}`),
-      { method: "GET", headers: { Accept: "application/json;odata=nometadata" }, signal },
+    let nextUrl: string | null = this.api(
+      `${this.folder(this.mutationsFolderPath())}/Files?$select=Name&$filter=${filter}`,
     );
-    if (response.status === 404) return [];
-    if (!response.ok) throw await publicHttpError(response);
-    const body: unknown = await response.json();
-    const rawFiles = isRecord(body)
-      ? Array.isArray(body.value)
-        ? body.value
-        : isRecord(body.d) && Array.isArray(body.d.results)
-          ? body.d.results
-          : null
-      : null;
-    if (!rawFiles) {
-      throw new PublicationError(
-        "PUBLICATION_REMOTE_INVALID",
-        "SharePoint devolvió una lista inválida.",
-      );
-    }
+    const seenUrls = new Set<string>();
     const items: { readonly etag: string; readonly record: FolderMutationEntityRecord }[] = [];
-    for (const entry of rawFiles) {
-      if (!isRecord(entry) || typeof entry.Name !== "string" || !entry.Name.startsWith("ent_"))
-        continue;
-      const relative = `${this.mutationsFolderPath()}/${entry.Name}`;
-      const entity = await this.readEntityRecord(relative, signal);
-      if (entity.exists) items.push(Object.freeze({ etag: entity.etag, record: entity.record }));
+    while (nextUrl) {
+      if (seenUrls.has(nextUrl) || seenUrls.size >= MAX_ODATA_PAGES) {
+        throw new PublicationError("PUBLICATION_REMOTE_INVALID", "Paginación SharePoint cíclica.");
+      }
+      seenUrls.add(nextUrl);
+      const response = await this.fetch.request(nextUrl, {
+        method: "GET",
+        headers: { Accept: "application/json;odata=nometadata" },
+        signal,
+      });
+      if (response.status === 404) {
+        if (seenUrls.size === 1) return [];
+        throw new PublicationError(
+          "PUBLICATION_REMOTE_INVALID",
+          "Una página de entidades remotas dejó de estar disponible.",
+          true,
+        );
+      }
+      if (!response.ok) throw await publicHttpError(response);
+      const body: unknown = await response.json();
+      const rawFiles = isRecord(body)
+        ? Array.isArray(body.value)
+          ? body.value
+          : isRecord(body.d) && Array.isArray(body.d.results)
+            ? body.d.results
+            : null
+        : null;
+      if (!rawFiles || !isRecord(body)) {
+        throw new PublicationError(
+          "PUBLICATION_REMOTE_INVALID",
+          "SharePoint devolvió una lista inválida.",
+        );
+      }
+      for (const entry of rawFiles) {
+        if (!isRecord(entry) || typeof entry.Name !== "string" || !entry.Name.startsWith("ent_"))
+          continue;
+        const relative = `${this.mutationsFolderPath()}/${entry.Name}`;
+        const entity = await this.readEntityRecord(relative, signal);
+        if (entity.exists) items.push(Object.freeze({ etag: entity.etag, record: entity.record }));
+      }
+      nextUrl = this.validateNextLink(extractNextLink(body));
     }
     return Object.freeze(items);
   }
@@ -1016,7 +1133,7 @@ export class SharePointFolderMutationTransport<TPayload>
     signal: AbortSignal,
   ): Promise<MutationResult> {
     const payloadJson = serializeMutationRequest(request);
-    const known = await this.findOperation(request.operationId, signal);
+    const known = await this.findOperationReceipt(request.operationId, signal);
     if (known) return { status: "applied", receipt: known };
 
     await this.ensureMutationsFolder(signal);

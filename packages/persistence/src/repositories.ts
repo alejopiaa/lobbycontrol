@@ -690,16 +690,22 @@ export class LocalMetadataRepository extends ActiveGenerationRepository {
     rootDirectory: string,
     today: string,
     targetRut: string | null,
+    userScope = "global",
   ): AlertsListResultRecord {
     const active = this.generations.validateActive(rootDirectory);
     if (!active)
       throw new PersistenceError("NO_ACTIVE_GENERATION", "No existe una generación activa.");
     const directory = path.join(rootDirectory, "generations", active.generationId);
+    const localFile = path.join(directory, "local.db");
+    if (this.sqlite.ensureLocalAlertsMigrated(localFile)) {
+      this.generations.refreshDatabaseReceipt(rootDirectory, "local");
+    }
     return this.sqlite.alertsList(
       path.join(directory, "data.db"),
-      path.join(directory, "local.db"),
+      localFile,
       today,
       targetRut,
+      userScope,
     );
   }
 
@@ -707,16 +713,22 @@ export class LocalMetadataRepository extends ActiveGenerationRepository {
     rootDirectory: string,
     items: readonly AlertMutationItemRecord[],
     targetRut: string | null,
+    userScope = "global",
+    today?: string,
   ): void {
     const active = this.generations.validateActive(rootDirectory);
     if (!active)
       throw new PersistenceError("NO_ACTIVE_GENERATION", "No existe una generación activa.");
     const directory = path.join(rootDirectory, "generations", active.generationId);
+    const localFile = path.join(directory, "local.db");
+    this.sqlite.ensureLocalAlertsMigrated(localFile);
     this.sqlite.alertsManage(
       path.join(directory, "data.db"),
-      path.join(directory, "local.db"),
+      localFile,
       items,
       targetRut,
+      userScope,
+      today,
     );
     this.generations.refreshDatabaseReceipt(rootDirectory, "local");
   }
@@ -846,16 +858,24 @@ export class PersistenceService {
   private readonly generations: GenerationInstaller;
   private readonly snapshots: SnapshotInstaller;
 
-  public constructor(limits?: PersistenceLimits) {
-    const sqlite = new NodeSqliteAdapter(limits);
+  public constructor(
+    limits?: PersistenceLimits,
+    options?: { readonly enableReadOnlyPool?: boolean | undefined },
+  ) {
+    const sqlite = new NodeSqliteAdapter(limits, options);
     this.sqlite = sqlite;
-    this.generations = new GenerationInstaller(limits);
+    this.generations = new GenerationInstaller(limits, sqlite);
     this.snapshots = new SnapshotInstaller(this.generations, sqlite, limits);
     this.data = new DataSnapshotRepository(sqlite, this.generations);
     this.users = new UserDirectoryRepository(sqlite, this.generations);
     this.app = new HelpdeskRepository(sqlite, this.generations);
     this.local = new LocalMetadataRepository(sqlite, this.generations);
     this.admin = new AdministrativeRepository(sqlite, this.generations);
+  }
+
+  /** Libera conexiones SQLite de solo lectura cacheadas en memoria antes de cerrar el proceso. */
+  public close(): void {
+    this.sqlite.closeReadOnlyHandles();
   }
 
   public install(input: InstallGenerationInput): Promise<ActiveGeneration> {
@@ -918,24 +938,6 @@ export class PersistenceService {
         input.userEmail,
         path.basename(input.excelPath),
       );
-      const dataSha256 = this.sqlite.sha256(sources.data);
-      const existingDataState = this.sqlite
-        .synchronizationStates(sources.local)
-        .find((state) => state.kind === "data");
-      this.sqlite.recordSynchronization(
-        sources.local,
-        {
-          kind: "data",
-          generation: existingDataState?.generation ?? 1,
-          etag: `"import-${input.generationId}"`,
-          sha256: dataSha256,
-          operationId: input.operationId,
-          updatedAt: new Date().toISOString(),
-        },
-        `${input.operationId}:push`,
-        "push",
-      );
-
       const installed = await this.generations.install({
         rootDirectory: input.rootDirectory,
         generationId: input.generationId,
@@ -948,6 +950,7 @@ export class PersistenceService {
         stats,
       });
     } finally {
+      this.sqlite.closeReadOnlyHandles(stagingDirectory);
       await fs.promises.rm(stagingDirectory, { recursive: true, force: true });
     }
   }

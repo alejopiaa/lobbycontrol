@@ -57,8 +57,42 @@ interface ProtectedCredentialV2 {
 
 type ProtectedCredential = ProtectedCredentialV1 | ProtectedCredentialV2;
 
+interface CredentialPublicMetadata {
+  readonly schemaVersion: 2;
+  readonly keyId: string;
+  readonly fingerprint: string;
+  readonly boundEmail: string;
+}
+
 function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
+}
+
+function parsePublicMetadata(raw: string): CredentialPublicMetadata | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    const candidate = parsed as Record<string, unknown>;
+    if (
+      candidate.schemaVersion !== 2 ||
+      typeof candidate.keyId !== "string" ||
+      typeof candidate.fingerprint !== "string" ||
+      typeof candidate.boundEmail !== "string" ||
+      !candidate.keyId.trim() ||
+      !candidate.fingerprint.trim() ||
+      !candidate.boundEmail.trim()
+    ) {
+      return null;
+    }
+    return {
+      schemaVersion: 2,
+      keyId: candidate.keyId,
+      fingerprint: candidate.fingerprint,
+      boundEmail: normalizeEmail(candidate.boundEmail),
+    };
+  } catch {
+    return null;
+  }
 }
 
 function parseProtected(value: string): ProtectedCredential {
@@ -111,6 +145,7 @@ export class PublisherCredentialVault {
   private busy = false;
   private readonly directory: string;
   private readonly file: string;
+  private readonly metadataFile: string;
 
   public constructor(
     rootDirectory: string,
@@ -119,9 +154,10 @@ export class PublisherCredentialVault {
   ) {
     this.directory = path.join(rootDirectory, "security");
     this.file = path.join(this.directory, "publisher-credential.bin");
+    this.metadataFile = path.join(this.directory, "publisher-credential.meta.json");
   }
 
-  /** Consulta disponibilidad de cifrado, estado listo/ocupado y metadatos públicos sin exponer la clave privada. */
+  /** Consulta disponibilidad de cifrado, estado listo/ocupado y metadatos públicos migrando perfiles heredados sin metadatos. */
   public async status(
     publisherEmail: string,
     scope: SnapshotKind,
@@ -136,27 +172,70 @@ export class PublisherCredentialVault {
         fingerprint: null,
       });
     }
-    try {
-      const metadata = await this.withSigner(
-        publisherEmail,
-        scope,
-        async (_signer, keyId, fingerprint) => Object.freeze({ keyId, fingerprint }),
-      );
-      return Object.freeze({
-        encryptionAvailable: true,
-        credentialReady: true,
-        credentialBusy: false,
-        keyId: metadata.keyId,
-        fingerprint: metadata.fingerprint,
-      });
-    } catch {
-      return Object.freeze({
+    const notReady = (): PublisherCredentialStatus =>
+      Object.freeze({
         encryptionAvailable: true,
         credentialReady: false,
         credentialBusy: false,
         keyId: null,
         fingerprint: null,
       });
+    const normalizedEmail = normalizeEmail(publisherEmail);
+    if (!normalizedEmail) {
+      return notReady();
+    }
+    try {
+      const binStat = await fs.promises.lstat(this.file);
+      if (
+        !binStat.isFile() ||
+        binStat.isSymbolicLink() ||
+        binStat.size > MAX_PUBLISHER_CREDENTIAL_BYTES
+      ) {
+        return notReady();
+      }
+      let metaStat: fs.Stats | null = null;
+      try {
+        metaStat = await fs.promises.lstat(this.metadataFile);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw error;
+        }
+      }
+      if (metaStat === null) {
+        // Completa una sola vez la migración de bóvedas heredadas cuando aún no existe el archivo de metadatos.
+        const migrated = await this.withSigner(
+          normalizedEmail,
+          scope,
+          async (_signer, keyId, fingerprint) => Object.freeze({ keyId, fingerprint }),
+        );
+        return Object.freeze({
+          encryptionAvailable: true,
+          credentialReady: true,
+          credentialBusy: false,
+          keyId: migrated.keyId,
+          fingerprint: migrated.fingerprint,
+        });
+      }
+      if (!metaStat.isFile() || metaStat.isSymbolicLink() || metaStat.size > 16 * 1024) {
+        return notReady();
+      }
+      const meta = parsePublicMetadata(await fs.promises.readFile(this.metadataFile, "utf8"));
+      if (
+        !meta ||
+        meta.boundEmail !== normalizedEmail ||
+        !(await this.trust.authorize(normalizedEmail, meta.keyId, meta.fingerprint, scope))
+      ) {
+        return notReady();
+      }
+      return Object.freeze({
+        encryptionAvailable: true,
+        credentialReady: true,
+        credentialBusy: false,
+        keyId: meta.keyId,
+        fingerprint: meta.fingerprint,
+      });
+    } catch {
+      return notReady();
     }
   }
 
@@ -198,7 +277,12 @@ export class PublisherCredentialVault {
           privateKeyPkcs8: bytes.toString("base64"),
         };
         const encrypted = await this.storage.encryptStringAsync(JSON.stringify(protectedValue));
-        await this.writeEncrypted(encrypted);
+        await this.writeEncrypted(encrypted, {
+          schemaVersion: 2,
+          keyId: unlocked.keyId,
+          fingerprint: unlocked.fingerprint,
+          boundEmail: normalizedEmail,
+        });
       } finally {
         bytes.fill(0);
       }
@@ -274,7 +358,21 @@ export class PublisherCredentialVault {
           };
           await this.writeEncrypted(
             await this.storage.encryptStringAsync(JSON.stringify(upgraded)),
+            {
+              schemaVersion: 2,
+              keyId: value.keyId,
+              fingerprint: value.fingerprint,
+              boundEmail: normalizedEmail,
+            },
           );
+        } else {
+          // Garantiza el archivo de metadatos públicos si falta en perfiles existentes ya migrados a v2.
+          await this.ensurePublicMetadata({
+            schemaVersion: 2,
+            keyId: value.keyId,
+            fingerprint: value.fingerprint,
+            boundEmail: normalizedEmail,
+          });
         }
         return await operation(
           new Ed25519SnapshotSigner(privateKey, crypto.createPublicKey(privateKey)),
@@ -319,7 +417,10 @@ export class PublisherCredentialVault {
     }
   }
 
-  private async writeEncrypted(encrypted: Buffer): Promise<void> {
+  private async writeEncrypted(
+    encrypted: Buffer,
+    metadata: CredentialPublicMetadata,
+  ): Promise<void> {
     await fs.promises.mkdir(this.directory, { recursive: true, mode: 0o700 });
     if ((await fs.promises.lstat(this.directory)).isSymbolicLink()) {
       throw new PublicationError("KEY_STORAGE_INVALID", "La ubicación no es válida.");
@@ -330,6 +431,29 @@ export class PublisherCredentialVault {
       await fs.promises.rename(temporary, this.file);
     } finally {
       await fs.promises.rm(temporary, { force: true });
+    }
+    await this.writePublicMetadata(metadata);
+  }
+
+  private async writePublicMetadata(metadata: CredentialPublicMetadata): Promise<void> {
+    const temporaryMeta = path.join(this.directory, `credential-meta-${crypto.randomUUID()}.tmp`);
+    try {
+      await fs.promises.writeFile(temporaryMeta, JSON.stringify(metadata), {
+        flag: "wx",
+        mode: 0o600,
+      });
+      await fs.promises.rename(temporaryMeta, this.metadataFile);
+    } finally {
+      await fs.promises.rm(temporaryMeta, { force: true });
+    }
+  }
+
+  private async ensurePublicMetadata(metadata: CredentialPublicMetadata): Promise<void> {
+    try {
+      await fs.promises.lstat(this.metadataFile);
+    } catch {
+      await fs.promises.mkdir(this.directory, { recursive: true, mode: 0o700 });
+      await this.writePublicMetadata(metadata);
     }
   }
 }

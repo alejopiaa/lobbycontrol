@@ -131,15 +131,36 @@ export interface SessionBootstrap {
   readonly session: SessionView | null;
 }
 
+const sessionExpiredListeners = new Set<(error: ApplicationError) => void>();
+
+/** Suscribe un callback global para detectar errores de sesión expirada en operaciones IPC. */
+export function subscribeSessionExpired(listener: (error: ApplicationError) => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+/** Notifica a los suscriptores globales que la sesión activa requiere reautenticación. */
+export function reportSessionExpired(error: ApplicationError): void {
+  for (const listener of sessionExpiredListeners) {
+    listener(error);
+  }
+}
+
 // Convierte los sobres fallidos del contrato IPC en excepciones tipadas para los hooks React.
 function unwrap<T>(result: ResultEnvelope<T>): T {
   if (result.ok) return result.data;
-  throw new ApplicationError(
+  const error = new ApplicationError(
     result.error.code,
     result.error.message,
     result.error.retryable,
     result.error.correlationId,
   );
+  if (error.code === "AUTH_REAUTH_REQUIRED" || error.code === "AUTH_SESSION_EXPIRED") {
+    reportSessionExpired(error);
+  }
+  throw error;
 }
 
 /** Servicio de aplicación para arranque de sesión, acceso SSO, renovación y cambio de representación. */
@@ -332,7 +353,8 @@ export interface HelpdeskGateway {
   ) => Promise<ResultEnvelope<EmailDraftOpenResult>>;
 }
 
-function requireGatewayMethod<TArgs extends readonly unknown[], TResult>(
+function requireGatewayMethod<TGateway extends object, TArgs extends readonly unknown[], TResult>(
+  gateway: TGateway,
   method: ((...args: TArgs) => Promise<ResultEnvelope<TResult>>) | undefined,
   code: string,
   message: string,
@@ -343,7 +365,7 @@ function requireGatewayMethod<TArgs extends readonly unknown[], TResult>(
         new ApplicationError(code, message, false, "00000000-0000-0000-0000-000000000000"),
       );
   }
-  return method;
+  return method.bind(gateway);
 }
 
 /** Servicio de aplicación de mesa de ayuda y sus operaciones auxiliares de archivo/correo. */
@@ -354,6 +376,7 @@ export class HelpdeskApplicationService {
   }
   public async createEntry(input: HelpdeskEntryCreateInput): Promise<HelpdeskEntryMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.createEntry,
       "HELPDESK_GATEWAY_MISSING",
       "La creación de atenciones no está disponible.",
@@ -362,6 +385,7 @@ export class HelpdeskApplicationService {
   }
   public async updateEntry(input: HelpdeskEntryUpdateInput): Promise<HelpdeskEntryMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.updateEntry,
       "HELPDESK_GATEWAY_MISSING",
       "La edición de atenciones no está disponible.",
@@ -370,6 +394,7 @@ export class HelpdeskApplicationService {
   }
   public async deleteEntry(input: HelpdeskEntityDeleteInput): Promise<MutationOperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.deleteEntry,
       "HELPDESK_GATEWAY_MISSING",
       "La eliminación de atenciones no está disponible.",
@@ -380,6 +405,7 @@ export class HelpdeskApplicationService {
     input: HelpdeskContactCreateInput,
   ): Promise<HelpdeskContactMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.createContact,
       "HELPDESK_GATEWAY_MISSING",
       "La creación de contactos no está disponible.",
@@ -390,6 +416,7 @@ export class HelpdeskApplicationService {
     input: HelpdeskContactUpdateInput,
   ): Promise<HelpdeskContactMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.updateContact,
       "HELPDESK_GATEWAY_MISSING",
       "La edición de contactos no está disponible.",
@@ -398,6 +425,7 @@ export class HelpdeskApplicationService {
   }
   public async deleteContact(input: HelpdeskEntityDeleteInput): Promise<MutationOperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.deleteContact,
       "HELPDESK_GATEWAY_MISSING",
       "La eliminación de contactos no está disponible.",
@@ -408,6 +436,7 @@ export class HelpdeskApplicationService {
     input: HelpdeskContactMergeInput,
   ): Promise<HelpdeskContactMergeResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.mergeContacts,
       "HELPDESK_GATEWAY_MISSING",
       "La fusión de contactos no está disponible.",
@@ -418,6 +447,7 @@ export class HelpdeskApplicationService {
     input: HelpdeskCategoryCreateInput,
   ): Promise<HelpdeskCategoryMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.createCategory,
       "HELPDESK_GATEWAY_MISSING",
       "La creación de categorías no está disponible.",
@@ -428,6 +458,7 @@ export class HelpdeskApplicationService {
     input: HelpdeskCategoryUpdateInput,
   ): Promise<HelpdeskCategoryMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.updateCategory,
       "HELPDESK_GATEWAY_MISSING",
       "La edición de categorías no está disponible.",
@@ -436,6 +467,7 @@ export class HelpdeskApplicationService {
   }
   public async deleteCategory(input: HelpdeskEntityDeleteInput): Promise<MutationOperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.deleteCategory,
       "HELPDESK_GATEWAY_MISSING",
       "La eliminación de categorías no está disponible.",
@@ -444,6 +476,7 @@ export class HelpdeskApplicationService {
   }
   public async reorderCategories(input: HelpdeskReorderInput): Promise<MutationOperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.reorderCategories,
       "HELPDESK_GATEWAY_MISSING",
       "El reordenamiento de categorías no está disponible.",
@@ -454,6 +487,7 @@ export class HelpdeskApplicationService {
     input: HelpdeskDepartmentCreateInput,
   ): Promise<HelpdeskDepartmentMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.createDepartment,
       "HELPDESK_GATEWAY_MISSING",
       "La creación de direcciones municipales no está disponible.",
@@ -464,6 +498,7 @@ export class HelpdeskApplicationService {
     input: HelpdeskDepartmentUpdateInput,
   ): Promise<HelpdeskDepartmentMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.updateDepartment,
       "HELPDESK_GATEWAY_MISSING",
       "La edición de direcciones municipales no está disponible.",
@@ -474,6 +509,7 @@ export class HelpdeskApplicationService {
     input: HelpdeskEntityDeleteInput,
   ): Promise<MutationOperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.deleteDepartment,
       "HELPDESK_GATEWAY_MISSING",
       "La eliminación de direcciones municipales no está disponible.",
@@ -482,6 +518,7 @@ export class HelpdeskApplicationService {
   }
   public async reorderDepartments(input: HelpdeskReorderInput): Promise<MutationOperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.reorderDepartments,
       "HELPDESK_GATEWAY_MISSING",
       "El reordenamiento de direcciones municipales no está disponible.",
@@ -490,6 +527,7 @@ export class HelpdeskApplicationService {
   }
   public async selectSaveTarget(input: SelectSaveTargetInput): Promise<SelectSaveTargetOutput> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.selectSaveTarget,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "El selector de destino de archivo no está disponible.",
@@ -498,6 +536,7 @@ export class HelpdeskApplicationService {
   }
   public async generateExcel(input: ExcelGenerateInput): Promise<GeneratedArtifactResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.generateExcel,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "La generación de planillas Excel no está disponible.",
@@ -506,6 +545,7 @@ export class HelpdeskApplicationService {
   }
   public async generatePdf(input: PdfGenerateInput): Promise<GeneratedArtifactResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.generatePdf,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "La generación de reportes PDF no está disponible.",
@@ -514,6 +554,7 @@ export class HelpdeskApplicationService {
   }
   public async revealArtifact(artifactId: string): Promise<OperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.revealArtifact,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "La apertura de artefactos generados no está disponible.",
@@ -522,6 +563,7 @@ export class HelpdeskApplicationService {
   }
   public async openEmailDraft(input: EmailDraftOpenInput): Promise<EmailDraftOpenResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.openEmailDraft,
       "DESKTOP_EMAIL_GATEWAY_MISSING",
       "La apertura de borradores de correo no está disponible.",
@@ -594,6 +636,7 @@ export class AdminApplicationService {
   }
   public async createAudit(input: AdminAuditCreateInput): Promise<AdminAuditMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.createAudit,
       "ADMIN_AUDIT_GATEWAY_MISSING",
       "El registro de auditorías semanales no está disponible.",
@@ -602,6 +645,7 @@ export class AdminApplicationService {
   }
   public async updateAudit(input: AdminAuditUpdateInput): Promise<AdminAuditMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.updateAudit,
       "ADMIN_AUDIT_GATEWAY_MISSING",
       "La edición de auditorías semanales no está disponible.",
@@ -610,6 +654,7 @@ export class AdminApplicationService {
   }
   public async deleteAudit(input: AdminAuditDeleteInput): Promise<MutationOperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.deleteAudit,
       "ADMIN_AUDIT_GATEWAY_MISSING",
       "La eliminación de auditorías semanales no está disponible.",
@@ -618,6 +663,7 @@ export class AdminApplicationService {
   }
   public async createUser(input: AdminUserCreateInput): Promise<AdminUserMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.createUser,
       "ADMIN_USER_GATEWAY_MISSING",
       "La creación de usuarios no está disponible.",
@@ -626,6 +672,7 @@ export class AdminApplicationService {
   }
   public async updateUser(input: AdminUserUpdateInput): Promise<AdminUserMutationResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.updateUser,
       "ADMIN_USER_GATEWAY_MISSING",
       "La actualización de usuarios no está disponible.",
@@ -634,6 +681,7 @@ export class AdminApplicationService {
   }
   public async deleteUser(input: AdminUserDeleteInput): Promise<MutationOperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.deleteUser,
       "ADMIN_USER_GATEWAY_MISSING",
       "La eliminación de usuarios no está disponible.",
@@ -642,6 +690,7 @@ export class AdminApplicationService {
   }
   public async selectOpenFile(input: SelectOpenFileInput): Promise<SelectOpenFileOutput> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.selectOpenFile,
       "DESKTOP_IMPORT_GATEWAY_MISSING",
       "El selector de archivos Excel no está disponible.",
@@ -650,6 +699,7 @@ export class AdminApplicationService {
   }
   public async importData(input: DataImportInput, requestId?: string): Promise<DataImportResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.importData,
       "DESKTOP_IMPORT_GATEWAY_MISSING",
       "La importación de libros Excel no está disponible.",
@@ -692,6 +742,7 @@ export class AdminApplicationService {
   }
   public async syncUsers(): Promise<SnapshotReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.syncUsers,
       "ADMIN_USER_SYNC_GATEWAY_MISSING",
       "La sincronización de usuarios no está disponible.",
@@ -700,6 +751,7 @@ export class AdminApplicationService {
   }
   public async syncData(): Promise<SnapshotReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.syncData,
       "ADMIN_DATA_SYNC_GATEWAY_MISSING",
       "La sincronización de la base Lobby no está disponible.",
@@ -708,6 +760,7 @@ export class AdminApplicationService {
   }
   public async publishUsers(): Promise<SnapshotReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.publishUsers,
       "ADMIN_USER_PUBLISH_GATEWAY_MISSING",
       "La publicación de usuarios no está disponible.",
@@ -716,6 +769,7 @@ export class AdminApplicationService {
   }
   public async publishData(): Promise<SnapshotReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.publishData,
       "ADMIN_DATA_PUBLISH_GATEWAY_MISSING",
       "La publicación de la base Lobby no está disponible.",
@@ -726,6 +780,7 @@ export class AdminApplicationService {
     input: PublisherCredentialImportInput,
   ): Promise<PublisherCredentialImportOutput> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.importCredential,
       "PUBLISHER_CREDENTIAL_GATEWAY_MISSING",
       "La importación de credencial no está disponible.",
@@ -734,6 +789,7 @@ export class AdminApplicationService {
   }
   public async selectBackupTarget(input: SelectSaveTargetInput): Promise<SelectSaveTargetOutput> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.selectBackupTarget,
       "DATABASE_BACKUP_GATEWAY_MISSING",
       "El selector de destino del respaldo no está disponible.",
@@ -742,6 +798,7 @@ export class AdminApplicationService {
   }
   public async backupDatabase(input: DatabaseBackupInput): Promise<GeneratedArtifactResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.backupDatabase,
       "DATABASE_BACKUP_GATEWAY_MISSING",
       "La generación del respaldo no está disponible.",
@@ -750,6 +807,7 @@ export class AdminApplicationService {
   }
   public async searchSubjects(input: SujetoPasivoSearchInput): Promise<SujetoPasivoSearchResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.searchSubjects,
       "PASSIVE_SUBJECT_SEARCH_GATEWAY_MISSING",
       "La búsqueda de sujetos pasivos no está disponible.",
@@ -836,6 +894,7 @@ export class SolicitudesApplicationService {
 
   public async selectDirectory(input: SelectDirectoryInput): Promise<SelectDirectoryOutput> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.selectDirectory,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "El selector de carpeta no está disponible.",
@@ -845,6 +904,7 @@ export class SolicitudesApplicationService {
 
   public async selectSaveTarget(input: SelectSaveTargetInput): Promise<SelectSaveTargetOutput> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.selectSaveTarget,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "El selector de destino de archivo no está disponible.",
@@ -854,6 +914,7 @@ export class SolicitudesApplicationService {
 
   public async releaseFileGrant(grantId: string): Promise<ReleaseFileGrantOutput> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.releaseFileGrant,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "La liberación de permisos de archivo no está disponible.",
@@ -863,6 +924,7 @@ export class SolicitudesApplicationService {
 
   public async generateExcel(input: ExcelGenerateInput): Promise<GeneratedArtifactResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.generateExcel,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "La generación de planillas Excel no está disponible.",
@@ -872,6 +934,7 @@ export class SolicitudesApplicationService {
 
   public async generatePdf(input: PdfGenerateInput): Promise<GeneratedArtifactResult> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.generatePdf,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "La generación de reportes PDF no está disponible.",
@@ -881,6 +944,7 @@ export class SolicitudesApplicationService {
 
   public async revealArtifact(artifactId: string): Promise<OperationReceipt> {
     const fn = requireGatewayMethod(
+      this.gateway,
       this.gateway.revealArtifact,
       "DESKTOP_EXPORT_GATEWAY_MISSING",
       "La apertura de artefactos generados no está disponible.",

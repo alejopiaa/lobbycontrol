@@ -10,14 +10,23 @@ const maximumCacheBytes = 16 * 1024 * 1024;
 function writeAtomic(file: string, value: Buffer): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-  const descriptor = fs.openSync(temporary, "wx", 0o600);
   try {
-    fs.writeFileSync(descriptor, value);
-    fs.fsyncSync(descriptor);
-  } finally {
-    fs.closeSync(descriptor);
+    const descriptor = fs.openSync(temporary, "wx", 0o600);
+    try {
+      fs.writeFileSync(descriptor, value);
+      fs.fsyncSync(descriptor);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    try {
+      fs.rmSync(temporary, { force: true });
+    } catch {
+      // Ignora fallos secundarios al limpiar el archivo temporal.
+    }
+    throw error;
   }
-  fs.renameSync(temporary, file);
 }
 
 /** Plugin de persistencia cifrada para la caché de tokens de MSAL sobre `SafeStoragePort`. */

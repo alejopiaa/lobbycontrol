@@ -101,6 +101,9 @@ export class CanonicalSessionService {
         throw new IdentityError("AUTH_CANCELLED", "La sesión cambió durante la renovación.");
       }
       const canPublish = await this.publication.canPublish(renewed, current.authorization);
+      if (this.session !== current) {
+        throw new IdentityError("AUTH_CANCELLED", "La sesión cambió durante la renovación.");
+      }
       this.session = Object.freeze({
         account: renewed.account,
         identity: renewed,
@@ -109,9 +112,14 @@ export class CanonicalSessionService {
       });
       return Object.freeze({ expiresAt: renewed.expiresAt });
     } catch (error) {
-      // Invalida la sesión local solo si requiere reautenticación explícita; preserva ante fallos transitorios de red.
-      if (error instanceof IdentityError && error.code === "AUTH_REAUTH_REQUIRED")
+      // Invalida la sesión local solo si requiere reautenticación explícita y sigue siendo la misma sesión activa.
+      if (
+        error instanceof IdentityError &&
+        error.code === "AUTH_REAUTH_REQUIRED" &&
+        this.session === current
+      ) {
         this.session = null;
+      }
       throw error;
     } finally {
       signal?.removeEventListener("abort", abort);
@@ -136,9 +144,14 @@ export class CanonicalSessionService {
       if (this.session !== current) throw new IdentityError("AUTH_CANCELLED", "La sesión cambió.");
       return await operation(token);
     } catch (error) {
-      // Invalida la sesión local solo si requiere reautenticación explícita; preserva ante fallos transitorios de red.
-      if (error instanceof IdentityError && error.code === "AUTH_REAUTH_REQUIRED")
+      // Invalida la sesión local solo si requiere reautenticación explícita y sigue siendo la misma sesión activa.
+      if (
+        error instanceof IdentityError &&
+        error.code === "AUTH_REAUTH_REQUIRED" &&
+        this.session === current
+      ) {
         this.session = null;
+      }
       throw error;
     }
   }
@@ -159,13 +172,25 @@ export class CanonicalSessionService {
       current.authorization,
       target,
     );
-    if (!authorization || this.session !== current) {
+    if (this.session !== current) {
+      throw new IdentityError(
+        "AUTH_CANCELLED",
+        "La sesión cambió durante el cambio de representación.",
+      );
+    }
+    if (!authorization) {
       throw new IdentityError(
         "AUTH_REPRESENTATION_FORBIDDEN",
         "La representación solicitada no está autorizada.",
       );
     }
     const canPublish = await this.publication.canPublish(current.identity, authorization);
+    if (this.session !== current) {
+      throw new IdentityError(
+        "AUTH_CANCELLED",
+        "La sesión cambió durante el cambio de representación.",
+      );
+    }
     const view = viewOf(current.identity, authorization, canPublish);
     this.session = Object.freeze({ ...current, authorization, view });
     return view;
@@ -220,30 +245,32 @@ export class CanonicalSessionService {
 
   private async completeLogin(attempt: number, signal: AbortSignal): Promise<SessionView> {
     const identity = await this.provider.authenticate(signal);
-    if (signal.aborted || attempt !== this.epoch) {
-      await this.provider.signOut(identity.account);
-      throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
+    try {
+      if (signal.aborted || attempt !== this.epoch) {
+        throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
+      }
+      const authorization = await this.authorizer.authorize(identity, signal);
+      if (!authorization) {
+        throw new IdentityError(
+          "AUTH_IDENTITY_NOT_AUTHORIZED",
+          "La identidad no está autorizada para usar la aplicación.",
+        );
+      }
+      const canPublish = await this.publication.canPublish(identity, authorization);
+      if (signal.aborted || attempt !== this.epoch) {
+        throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
+      }
+      const view = viewOf(identity, authorization, canPublish);
+      this.session = Object.freeze({
+        account: identity.account,
+        identity,
+        authorization,
+        view,
+      });
+      return view;
+    } catch (error) {
+      await this.provider.signOut(identity.account).catch(() => undefined);
+      throw error;
     }
-    const authorization = await this.authorizer.authorize(identity);
-    if (!authorization) {
-      await this.provider.signOut(identity.account);
-      throw new IdentityError(
-        "AUTH_IDENTITY_NOT_AUTHORIZED",
-        "La identidad no está autorizada para usar la aplicación.",
-      );
-    }
-    const canPublish = await this.publication.canPublish(identity, authorization);
-    if (signal.aborted || attempt !== this.epoch) {
-      await this.provider.signOut(identity.account);
-      throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
-    }
-    const view = viewOf(identity, authorization, canPublish);
-    this.session = Object.freeze({
-      account: identity.account,
-      identity,
-      authorization,
-      view,
-    });
-    return view;
   }
 }

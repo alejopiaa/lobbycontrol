@@ -98,37 +98,43 @@ export class SnapshotPublicationService {
     const generation = (initial.manifest?.generation ?? 0) + 1;
     await fs.promises.mkdir(input.stagingDirectory, { recursive: true });
     const compressedFile = path.join(input.stagingDirectory, `${input.operationId}.db.gz`);
-    const streamed = await gzipAndHashFile(input.sourceFile, compressedFile, options.signal);
-    const fileName = `${input.kind}_${generation}_${streamed.sha256.slice(0, 16)}.db.gz`;
-    const manifest = await this.signer.sign({
-      schemaVersion: 1,
-      kind: input.kind,
-      operationId: input.operationId,
-      generation,
-      fileName,
-      sha256: streamed.sha256,
-      sourceBytes: streamed.sourceBytes,
-      compressedBytes: streamed.compressedBytes,
-      compression: "gzip",
-      publishedAt: new Date().toISOString(),
-      publishedBy: input.publishedBy.trim().toLowerCase(),
-      signingKeyId: input.signingKeyId,
-      signatureAlgorithm: "ed25519",
-    });
-    // Verifica la firma antes de subir archivos a SharePoint para detectar fallos de clave sin tráfico remoto.
-    if (!(await this.signer.verify(manifest))) {
-      await fs.promises.rm(compressedFile, { force: true });
-      throw new PublicationError("SIGNATURE_INVALID", "La firma del snapshot no es válida.");
-    }
-    await this.journal.put({
-      type: "snapshot",
-      operationId: input.operationId,
-      state: "prepared",
-      kind: input.kind,
-      expectedEtag: initial.etag,
-      manifest,
-      compressedFile,
-      updatedAt: new Date().toISOString(),
+    const manifest = await (async () => {
+      const streamed = await gzipAndHashFile(input.sourceFile, compressedFile, options.signal);
+      const fileName = `${input.kind}_${generation}_${streamed.sha256.slice(0, 16)}.db.gz`;
+      const signed = await this.signer.sign({
+        schemaVersion: 1,
+        kind: input.kind,
+        operationId: input.operationId,
+        generation,
+        fileName,
+        sha256: streamed.sha256,
+        sourceBytes: streamed.sourceBytes,
+        compressedBytes: streamed.compressedBytes,
+        compression: "gzip",
+        publishedAt: new Date().toISOString(),
+        publishedBy: input.publishedBy.trim().toLowerCase(),
+        signingKeyId: input.signingKeyId,
+        signatureAlgorithm: "ed25519",
+      });
+      // Verifica la firma antes de subir archivos a SharePoint para detectar fallos de clave sin tráfico remoto.
+      if (!(await this.signer.verify(signed))) {
+        throw new PublicationError("SIGNATURE_INVALID", "La firma del snapshot no es válida.");
+      }
+      await this.journal.put({
+        type: "snapshot",
+        operationId: input.operationId,
+        state: "prepared",
+        kind: input.kind,
+        expectedEtag: initial.etag,
+        manifest: signed,
+        compressedFile,
+        updatedAt: new Date().toISOString(),
+      });
+      return signed;
+    })().catch(async (prepError: unknown) => {
+      // Limpia el comprimido temporal si falla la firma o el registro inicial en journal.
+      await fs.promises.rm(compressedFile, { force: true }).catch(() => undefined);
+      throw prepError;
     });
     let committedEtag: string | null = null;
     try {
@@ -163,7 +169,7 @@ export class SnapshotPublicationService {
       }
       committedEtag = swapped.etag;
       options.markCommitted?.();
-      const confirmed = await this.transport.readHead(input.kind, new AbortController().signal);
+      const confirmed = await this.transport.readHead(input.kind, AbortSignal.timeout(30_000));
       if (
         confirmed.manifest?.operationId !== input.operationId ||
         confirmed.manifest.signature !== manifest.signature
@@ -181,7 +187,7 @@ export class SnapshotPublicationService {
       return receipt(manifest, confirmed.etag);
     } catch (error) {
       const confirmation = await this.transport
-        .readHead(input.kind, new AbortController().signal)
+        .readHead(input.kind, AbortSignal.timeout(30_000))
         .catch(() => null);
       if (confirmation?.manifest?.operationId === input.operationId) {
         options.markCommitted?.();
@@ -213,14 +219,29 @@ export class SnapshotPublicationService {
           );
         }
       }
-      // Limpia el binario remoto recién subido si la operación falló sin confirmar propiedad del manifiesto.
+      if (confirmation === null) {
+        // Sin lectura remota confirmada, conserva el journal en estado incierto para reconciliar en recover().
+        await this.journal
+          .put({
+            type: "snapshot",
+            operationId: input.operationId,
+            state: "uncertain",
+            kind: input.kind,
+            expectedEtag: initial.etag,
+            manifest,
+            compressedFile,
+            updatedAt: new Date().toISOString(),
+          })
+          .catch(() => undefined);
+        throw new PublicationError(
+          "PUBLICATION_UNCONFIRMED",
+          "No fue posible confirmar el estado remoto de la publicación.",
+          true,
+        );
+      }
+      // Si readHead confirmó que el manifiesto remoto no corresponde a esta operación, es seguro limpiar el binario subido.
       await this.transport
-        .deleteBinary(
-          input.kind,
-          manifest.fileName,
-          input.operationId,
-          new AbortController().signal,
-        )
+        .deleteBinary(input.kind, manifest.fileName, input.operationId, AbortSignal.timeout(30_000))
         .catch(() => undefined);
       await this.journal.remove(input.operationId);
       await fs.promises.rm(compressedFile, { force: true });

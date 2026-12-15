@@ -71,7 +71,10 @@ async function abortable<T>(
   onLateResult: (value: T) => Promise<void>,
 ): Promise<T> {
   if (signal.aborted) {
-    void operation.then(onLateResult, () => undefined);
+    void operation.then(
+      (value) => onLateResult(value).catch(() => undefined),
+      () => undefined,
+    );
     throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
   }
   return new Promise<T>((resolve, reject) => {
@@ -86,7 +89,7 @@ async function abortable<T>(
       (value) => {
         signal.removeEventListener("abort", abort);
         if (settled) {
-          void onLateResult(value);
+          void onLateResult(value).catch(() => undefined);
           return;
         }
         settled = true;
@@ -134,7 +137,9 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
 
   /** Ejecuta el flujo interactivo SSO validando origen de redirección, tenant y cancelación. */
   public async authenticate(signal: AbortSignal): Promise<AuthenticatedAccount> {
+    if (signal.aborted) throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
     await this.cache.assertAvailable();
+    if (signal.aborted) throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
     const operation = this.client.acquireTokenInteractive({
       scopes: [...this.configuration.scopes],
       prompt: "select_account",
@@ -168,11 +173,15 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
   public async refresh(account: AccountInfo, signal: AbortSignal): Promise<AuthenticatedAccount> {
     if (signal.aborted) throw new IdentityError("AUTH_CANCELLED", "Se canceló la renovación.");
     try {
-      const result = await this.client.acquireTokenSilent({
-        account,
-        scopes: [...this.configuration.scopes],
-        forceRefresh: false,
-      });
+      const result = await abortable(
+        this.client.acquireTokenSilent({
+          account,
+          scopes: [...this.configuration.scopes],
+          forceRefresh: false,
+        }),
+        signal,
+        async () => undefined,
+      );
       if (signal.aborted) throw new IdentityError("AUTH_CANCELLED", "Se canceló la renovación.");
       return asAuthenticatedAccount(result, this.configuration.tenantId);
     } catch (error) {
@@ -184,11 +193,15 @@ export class MsalNodeIdentityProvider implements IdentityProvider {
   public async accessToken(account: AccountInfo, signal: AbortSignal): Promise<string> {
     if (signal.aborted) throw new IdentityError("AUTH_CANCELLED", "Se canceló la solicitud.");
     try {
-      const result = await this.client.acquireTokenSilent({
-        account,
-        scopes: [...this.configuration.scopes],
-        forceRefresh: false,
-      });
+      const result = await abortable(
+        this.client.acquireTokenSilent({
+          account,
+          scopes: [...this.configuration.scopes],
+          forceRefresh: false,
+        }),
+        signal,
+        async () => undefined,
+      );
       if (signal.aborted) throw new IdentityError("AUTH_CANCELLED", "Se canceló la solicitud.");
       if (!result.accessToken) {
         throw new IdentityError("AUTH_RESPONSE_INVALID", "Microsoft no entregó acceso al recurso.");

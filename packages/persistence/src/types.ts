@@ -113,10 +113,18 @@ export interface DashboardYearlyPointRecord {
   readonly published: number;
 }
 
+export interface DashboardMonthlyVolumePointRecord {
+  readonly month: string;
+  readonly solicitudes: number;
+  readonly published: number;
+}
+
 export interface DashboardMonthlyCompliancePointRecord {
   readonly month: string;
   readonly inTime: number;
   readonly overdue: number;
+  readonly respondedOverdue?: number | undefined;
+  readonly pendingOverdue?: number | undefined;
 }
 
 export interface DashboardTopSubjectItemRecord {
@@ -136,6 +144,7 @@ export interface DashboardFilterCatalogRecord {
 
 export interface DashboardAnalyticsRecord {
   readonly total: number;
+  readonly globalTotal?: number | undefined;
   readonly pending: number;
   readonly overduePending: number;
   readonly inTimePending: number;
@@ -159,6 +168,7 @@ export interface DashboardAnalyticsRecord {
   readonly todayHearings: readonly DashboardTodayHearingRecord[];
   readonly statusBreakdown: readonly DashboardStatusBreakdownItemRecord[];
   readonly yearlyEvolution: readonly DashboardYearlyPointRecord[];
+  readonly monthlyEvolution?: readonly DashboardMonthlyVolumePointRecord[] | undefined;
   readonly monthlyCompliance: readonly DashboardMonthlyCompliancePointRecord[];
   readonly topSujetosPasivos: readonly DashboardTopSubjectItemRecord[];
   readonly filterCatalog: readonly SujetoPasivoCatalogItemRecord[];
@@ -185,6 +195,7 @@ export interface CalendarEventRecord {
   readonly materia: string | null;
   readonly detalleMateria: string | null;
   readonly status: string | null;
+  readonly responseDate: string | null;
   readonly current: boolean;
   readonly published: boolean;
   readonly publishedAt: string | null;
@@ -674,11 +685,7 @@ export const INSPECTOR_TABLE_ALLOWLIST = {
     "configuracion",
     "historial_sincronizaciones",
   ],
-  local: [
-    "alertas_gestionadas",
-    "configuracion_local",
-    "local_database_sync",
-  ],
+  local: ["alertas_gestionadas", "configuracion_local", "local_database_sync"],
 } as const satisfies Readonly<Record<DatabaseName, readonly string[]>>;
 
 export type InspectorTableName = (typeof INSPECTOR_TABLE_ALLOWLIST)[DatabaseName][number];
@@ -922,7 +929,7 @@ export interface SynchronizationHistoryRecord {
 }
 
 export type AlertTypeRecord = "solicitud" | "publicacion" | "agenda";
-export type AlertManagedStateRecord = "leida" | "no_leida" | "borrada";
+export type AlertManagedStateRecord = "leida" | "pospuesta" | "activa";
 export type AlertSeverityRecord = "danger" | "warning" | "info";
 
 export interface AlertItemRecord {
@@ -937,7 +944,9 @@ export interface AlertItemRecord {
   readonly daysRemaining: number;
   readonly severity: AlertSeverityRecord;
   readonly message: string;
-  readonly managedState: "leida" | "no_leida" | null;
+  readonly managedState: "leida" | "pospuesta" | null;
+  readonly snoozedUntil?: string | null;
+  readonly escalated?: boolean;
 }
 
 export interface AlertsListResultRecord {
@@ -945,6 +954,7 @@ export interface AlertsListResultRecord {
   readonly summary: Readonly<{
     total: number;
     pending: number;
+    snoozed: number;
     read: number;
     solicitud: number;
     publicacion: number;
@@ -956,6 +966,7 @@ export interface AlertMutationItemRecord {
   readonly type: AlertTypeRecord;
   readonly requestId: string;
   readonly state: AlertManagedStateRecord | null;
+  readonly snoozedUntil?: string | null;
 }
 
 export interface ReportSequenceRecord {

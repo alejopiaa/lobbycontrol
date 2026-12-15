@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -61,19 +62,19 @@ export class FilePublicationJournal implements PublicationJournal {
   public async put(entry: PublicationJournalEntry): Promise<void> {
     await fs.promises.mkdir(this.directory, { recursive: true });
     const target = path.join(this.directory, fileName(entry.operationId));
-    // Escribe en archivo temporal exclusivo con sync antes de renombrar para evitar entradas truncadas.
-    const temporary = `${target}.${process.pid}.tmp`;
+    // Escribe en archivo temporal exclusivo con entropía y sync antes de renombrar para evitar colisiones o entradas truncadas.
+    const temporary = `${target}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
     const handle = await fs.promises.open(temporary, "wx", 0o600);
     try {
-      await handle.writeFile(`${JSON.stringify(entry)}\n`, "utf8");
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    try {
+      try {
+        await handle.writeFile(`${JSON.stringify(entry)}\n`, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
       await fs.promises.rename(temporary, target);
     } catch (error) {
-      await fs.promises.rm(temporary, { force: true });
+      await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
       throw error;
     }
   }

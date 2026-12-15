@@ -6,7 +6,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
 import { preserveSisphTableIfMissing } from "./excel-importer.js";
-import { GenerationInstaller } from "./generation-installer.js";
+import { assertGenerationId, GenerationInstaller } from "./generation-installer.js";
 import { NodeSqliteAdapter } from "./sqlite-adapter.js";
 import {
   DATABASE_NAMES,
@@ -84,9 +84,7 @@ export class SnapshotInstaller {
    * @returns Generación activa instalada (o la existente si ya había sido inicializada).
    */
   public async installBootstrap(input: InstallBootstrapInput): Promise<ActiveGeneration> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.generationId)) {
-      throw new PersistenceError("GENERATION_INVALID", "La generación no es válida.");
-    }
+    assertGenerationId(input.generationId);
     const existing = this.generations.validateActive(input.rootDirectory);
     if (existing) return existing;
 
@@ -149,6 +147,7 @@ export class SnapshotInstaller {
         },
       });
     } finally {
+      this.sqlite.closeReadOnlyHandles(stagingDirectory);
       await fs.promises.rm(stagingDirectory, { recursive: true, force: true });
     }
   }
@@ -160,9 +159,7 @@ export class SnapshotInstaller {
    * @returns Nueva generación activa validada.
    */
   public async install(input: InstallSnapshotInput): Promise<ActiveGeneration> {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.generationId)) {
-      throw new PersistenceError("GENERATION_INVALID", "La generación no es válida.");
-    }
+    assertGenerationId(input.generationId);
     if (!/^[a-f0-9]{64}$/.test(input.expectedSha256)) {
       throw new PersistenceError("HASH_INVALID", "El hash esperado no es válido.");
     }
@@ -247,6 +244,7 @@ export class SnapshotInstaller {
         sources,
       });
     } finally {
+      this.sqlite.closeReadOnlyHandles(stagingDirectory);
       await fs.promises.rm(stagingDirectory, { recursive: true, force: true });
     }
   }

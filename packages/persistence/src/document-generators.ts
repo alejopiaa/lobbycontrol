@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -147,9 +148,18 @@ function buildZipArchive(entries: readonly ZipEntry[]): Buffer {
 function writeFileAtomically(targetPath: string, content: Buffer): void {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
-  const tempPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tempPath, content);
-  fs.renameSync(tempPath, targetPath);
+  const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, content);
+    fs.renameSync(tempPath, targetPath);
+  } catch (error) {
+    try {
+      fs.rmSync(tempPath, { force: true });
+    } catch {
+      // Ignora errores secundarios al limpiar el archivo temporal.
+    }
+    throw error;
+  }
 }
 
 function buildWorksheetXml(rows: readonly Record<string, ExcelCellInput>[]): string {
@@ -201,7 +211,11 @@ function buildWorksheetXml(rows: readonly Record<string, ExcelCellInput>[]): str
     columns.length > 0
       ? `<cols>${columns
           .map((col, idx) => {
-            const maxLen = Math.max(col.length, ...rows.map((r) => String(r[col] ?? "").length));
+            let maxLen = col.length;
+            for (const row of rows) {
+              const len = String(row[col] ?? "").length;
+              if (len > maxLen) maxLen = len;
+            }
             const width = Math.min(Math.max(maxLen + 3, 10), 65);
             return `<col min="${idx + 1}" max="${idx + 1}" width="${width}" customWidth="1"/>`;
           })
@@ -250,14 +264,34 @@ ${worksheetOverrides}
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>`;
 
+  const usedSheetNames = new Set<string>();
   const workbookSheetsXml = sheetEntries
     .map(([name], idx) => {
-      // Sanea caracteres reservados y respeta el límite de 31 caracteres en nombres de pestaña OOXML.
-      const safeName =
+      // Sanea caracteres reservados, evita apóstrofes en extremos y garantiza unicidad dentro de 31 caracteres OOXML.
+      const cleanBase =
         name
           .replace(/[\\/?*[\]:]/g, " ")
           .trim()
-          .slice(0, 31) || `Hoja${idx + 1}`;
+          .replace(/^'+|'+$/g, "")
+          .trim() || `Hoja${idx + 1}`;
+      let safeName = cleanBase.slice(0, 31).replace(/'+$/g, "").trim() || `Hoja${idx + 1}`;
+      if (usedSheetNames.has(safeName.toLowerCase())) {
+        let counter = 2;
+        while (counter <= sheetEntries.length + 1) {
+          const suffix = ` (${counter})`;
+          const head = cleanBase
+            .slice(0, Math.max(1, 31 - suffix.length))
+            .replace(/'+$/g, "")
+            .trimEnd();
+          const candidate = `${head || "Hoja"}${suffix}`;
+          if (!usedSheetNames.has(candidate.toLowerCase())) {
+            safeName = candidate;
+            break;
+          }
+          counter += 1;
+        }
+      }
+      usedSheetNames.add(safeName.toLowerCase());
       return `    <sheet name="${escapeXml(safeName)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`;
     })
     .join("\n");

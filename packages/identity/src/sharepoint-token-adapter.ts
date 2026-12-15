@@ -2,7 +2,10 @@ import { CanonicalSessionService } from "./session-service.js";
 import { IdentityError } from "./types.js";
 
 /** Firma mínima compatible con `fetch` inyectable para pruebas o transporte personalizado. */
-export type FetchPort = (input: string | URL, init?: RequestInit) => Promise<Response>;
+export type FetchPort = (
+  input: string | URL,
+  init?: RequestInit & { readonly duplex?: "half" },
+) => Promise<Response>;
 
 /** Envía solicitudes HTTP hacia un origen SharePoint único adjuntando el token Bearer de sesión. */
 export class SharePointTokenAdapter {
@@ -22,12 +25,17 @@ export class SharePointTokenAdapter {
    */
   public request(
     url: string | URL,
-    init: RequestInit = {},
+    init: RequestInit & { readonly duplex?: "half" } = {},
     signal?: AbortSignal,
   ): Promise<Response> {
     const target = new URL(url);
-    // Impide enviar el token Bearer a otros dominios o a URLs con credenciales embebidas.
-    if (target.origin !== this.origin || target.username || target.password) {
+    // Impide enviar el token Bearer a otros dominios, esquemas no cifrados o URLs con credenciales embebidas.
+    if (
+      target.origin !== this.origin ||
+      target.protocol !== "https:" ||
+      target.username ||
+      target.password
+    ) {
       throw new IdentityError("REMOTE_TARGET_INVALID", "El destino remoto no está permitido.");
     }
     const headers = new Headers(init.headers);
@@ -38,11 +46,17 @@ export class SharePointTokenAdapter {
         "La solicitud contiene credenciales no permitidas.",
       );
     }
-    const effectiveSignal = signal ?? new AbortController().signal;
+    const effectiveSignal = signal ?? init.signal ?? new AbortController().signal;
     return this.session.withAccessToken(effectiveSignal, (accessToken) => {
       const authorized = new Headers(headers);
       authorized.set("Authorization", `Bearer ${accessToken}`);
-      return this.fetcher(target, { ...init, headers: authorized, signal: effectiveSignal });
+      return this.fetcher(target, {
+        ...init,
+        headers: authorized,
+        redirect: "error",
+        cache: "no-store",
+        signal: effectiveSignal,
+      });
     });
   }
 }

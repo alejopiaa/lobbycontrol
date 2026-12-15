@@ -17,6 +17,21 @@ function cancelled(): PublicationError {
   return new PublicationError("PUBLICATION_CANCELLED", "Se canceló la publicación.");
 }
 
+function waitWithAbort(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(cancelled());
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(cancelled());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /** Coordina el envío idempotente de mutaciones remotas con reintentos, detección de conflictos y journal local. */
 export class MutationPublicationService<TPayload> {
   public constructor(
@@ -78,17 +93,26 @@ export class MutationPublicationService<TPayload> {
       } catch (error) {
         if (error instanceof PublicationError && error.code === "PUBLICATION_CONFLICT") throw error;
         const retryable = error instanceof PublicationError && error.retryable;
-        if (retryable && attempt < this.maxAttempts && !options.signal.aborted) continue;
-        const confirmationSignal = new AbortController().signal;
+        if (retryable && attempt < this.maxAttempts && !options.signal.aborted) {
+          const delayMs = 120 * 2 ** (attempt - 1) + Math.floor(Math.random() * 80);
+          await waitWithAbort(delayMs, options.signal);
+          continue;
+        }
+        const confirmationSignal = AbortSignal.timeout(30_000);
+        let confirmationSucceeded = false;
         const confirmed = await this.transport
           .findOperation(request.operationId, confirmationSignal)
+          .then((result) => {
+            confirmationSucceeded = true;
+            return result;
+          })
           .catch(() => null);
         if (confirmed) {
           options.markCommitted?.();
           await this.journal.remove(request.operationId);
           return confirmed;
         }
-        if (options.signal.aborted && !retryable) {
+        if (options.signal.aborted && !retryable && confirmationSucceeded) {
           await this.journal.remove(request.operationId);
           throw cancelled();
         }

@@ -5,19 +5,104 @@ const path = require("node:path");
 const projectRoot = path.resolve(__dirname, "../..");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const requiredBackendArtifacts = [
+  "packages/contracts/dist/index.js",
+  "packages/contracts/dist/index.d.ts",
+  "packages/identity/dist/index.js",
+  "packages/identity/dist/index.d.ts",
+  "packages/publication/dist/index.js",
+  "packages/publication/dist/index.d.ts",
+  "packages/persistence/dist/index.js",
+  "packages/persistence/dist/index.d.ts",
   "out/desktop/main/index.js",
   "out/desktop/persistence/index.js",
   "out/desktop/preload/index.js",
   "out/desktop/package.json",
 ];
+const backendSourceRoots = [
+  "packages/contracts/src",
+  "packages/identity/src",
+  "packages/publication/src",
+  "packages/persistence/src",
+  "apps/desktop/main/src",
+  "apps/desktop/persistence/src",
+  "apps/desktop/preload/src",
+];
+const backendConfigFiles = [
+  "config/vite.main.config.mts",
+  "config/vite.persistence.config.mts",
+  "config/vite.preload.config.mts",
+  "scripts/desktop/write-package-manifest.cjs",
+];
+
+function collectNewestInDirectory(directoryPath, newest) {
+  if (!fs.existsSync(directoryPath)) return newest;
+  let current = newest;
+  const entries = fs.readdirSync(directoryPath, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name === "node_modules" || entry.name === "dist") continue;
+    const fullPath = path.join(directoryPath, entry.name);
+    if (entry.isDirectory()) {
+      current = collectNewestInDirectory(fullPath, current);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const stats = fs.statSync(fullPath);
+    if (stats.mtimeMs > current.mtimeMs) {
+      current = {
+        mtimeMs: stats.mtimeMs,
+        relativePath: path.relative(projectRoot, fullPath).replace(/\\/g, "/"),
+      };
+    }
+  }
+  return current;
+}
+
+function findNewestBackendSource() {
+  let newest = { mtimeMs: 0, relativePath: "" };
+  for (const relativeRoot of backendSourceRoots) {
+    newest = collectNewestInDirectory(path.join(projectRoot, relativeRoot), newest);
+  }
+  for (const relativeFile of backendConfigFiles) {
+    const fullPath = path.join(projectRoot, relativeFile);
+    if (!fs.existsSync(fullPath)) continue;
+    const stats = fs.statSync(fullPath);
+    if (stats.mtimeMs > newest.mtimeMs) {
+      newest = { mtimeMs: stats.mtimeMs, relativePath: relativeFile };
+    }
+  }
+  return newest;
+}
+
+function detectBackendRebuildReason(forceRebuild) {
+  if (forceRebuild) return "flag --rebuild-backend";
+
+  let oldestArtifactMtime = Number.POSITIVE_INFINITY;
+  for (const relativePath of requiredBackendArtifacts) {
+    const fullPath = path.join(projectRoot, relativePath);
+    if (!fs.existsSync(fullPath)) {
+      return `artefacto faltante: ${relativePath}`;
+    }
+    const { mtimeMs } = fs.statSync(fullPath);
+    if (mtimeMs < oldestArtifactMtime) {
+      oldestArtifactMtime = mtimeMs;
+    }
+  }
+
+  const newestSource = findNewestBackendSource();
+  if (newestSource.mtimeMs > oldestArtifactMtime) {
+    return `cambios recientes en ${newestSource.relativePath}`;
+  }
+  return null;
+}
 
 function ensureBackendBuilt(forceRebuild) {
-  const missing = requiredBackendArtifacts.some(
-    (relativePath) => !fs.existsSync(path.join(projectRoot, relativePath)),
-  );
-  if (!forceRebuild && !missing) return;
+  const reason = detectBackendRebuildReason(forceRebuild);
+  if (!reason) {
+    console.log("[dev] Backend al día; omitiendo compilación previa.");
+    return;
+  }
 
-  console.log("[dev] Compilando artefactos base (main/persistence/preload)...");
+  console.log(`[dev] Compilando artefactos base (${reason})...`);
   const result = spawnSync(npmCommand, ["run", "dev:backend"], {
     cwd: projectRoot,
     stdio: "inherit",

@@ -14,7 +14,7 @@
   ],
   "scripts": {
     "test": "npm run packages:build && vitest run --config config/vitest.config.mts && node --test tests/release/release-pipeline.test.cjs",
-    "test:smoke": "node --test tests/smoke",
+    "test:smoke": "node --test \"tests/smoke/*.test.cjs\"",
     "release:build": "node scripts/release/build-release.cjs",
     "desktop:clean": "node scripts/desktop/clean.cjs",
     "desktop:manifest": "node scripts/desktop/write-package-manifest.cjs",

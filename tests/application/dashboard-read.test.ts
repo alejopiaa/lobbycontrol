@@ -173,18 +173,18 @@ function sources(directory: string): Record<DatabaseName, string> {
     }
     if (name === "app") {
       database.exec(`
-        CREATE TABLE asistencia_categorias (id INTEGER PRIMARY KEY,nombre TEXT,descripcion TEXT,activo INTEGER,orden INTEGER);
-        CREATE TABLE contactos_asistencia (id INTEGER PRIMARY KEY,nombre TEXT,direccion TEXT,correo TEXT,telefono TEXT,notas TEXT,activo INTEGER);
-        CREATE TABLE bitacora_asistencias (id INTEGER PRIMARY KEY,ticket_codigo TEXT,contacto_id INTEGER,fecha_hora TEXT,canal TEXT,solicitante_nombre TEXT,solicitante_direccion TEXT,solicitante_correo TEXT,solicitante_telefono TEXT,categoria TEXT,folio_lobby TEXT,motivo_consulta TEXT,solucion_orientacion TEXT,estado TEXT,representado TEXT,creado_por TEXT);
-        CREATE TABLE direcciones_municipales (id INTEGER PRIMARY KEY,acronimo TEXT,nombre TEXT,orden INTEGER,activo INTEGER);
-        CREATE TABLE auditoria_semanal (id INTEGER PRIMARY KEY,fecha TEXT,total INTEGER,ingresada INTEGER,aceptada INTEGER,rechazada INTEGER,suspendida INTEGER,cancelada INTEGER,encomendada INTEGER,publicada INTEGER,usuario TEXT,estado TEXT);
-        INSERT INTO asistencia_categorias VALUES (1,'Incidencias técnicas','Problemas de plataforma',1,1),(2,'Consultas generales','Orientación',1,2);
-        INSERT INTO contactos_asistencia VALUES (1,'Ana Pérez','DITEC','ana@example.cl','1234','Contacto principal',1),(2,'Inactivo','DAF',NULL,NULL,NULL,0);
-        INSERT INTO bitacora_asistencias VALUES
-          (1,'AST-001',1,'2026-11-10 09:00','correo','Ana Pérez','DITEC','ana@example.cl','1234','Incidencias técnicas','F-101','Error de acceso','Se restableció la cuenta','resuelta',NULL,'admin@example.cl'),
-          (2,'AST-002',NULL,'2026-11-11 10:00','telefono','Luis Soto','DAF',NULL,NULL,'Consultas generales',NULL,'Consulta de plazo',NULL,'pendiente',NULL,'admin@example.cl');
-        INSERT INTO direcciones_municipales VALUES (1,'DITEC','Dirección de Tecnologías',1,1),(2,'DAF','Dirección de Administración y Finanzas',2,1);
-        INSERT INTO auditoria_semanal VALUES
+        CREATE TABLE asistencia_categorias (id INTEGER PRIMARY KEY AUTOINCREMENT,nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,descripcion TEXT,activo INTEGER NOT NULL DEFAULT 1,orden INTEGER DEFAULT 0,created_at DATETIME DEFAULT (datetime('now', 'localtime')),updated_at DATETIME DEFAULT (datetime('now', 'localtime')));
+        CREATE TABLE contactos_asistencia (id INTEGER PRIMARY KEY AUTOINCREMENT,uuid TEXT UNIQUE,nombre TEXT NOT NULL,direccion TEXT,correo TEXT,telefono TEXT,notas TEXT,activo INTEGER NOT NULL DEFAULT 1,created_at DATETIME DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),updated_at DATETIME DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')));
+        CREATE TABLE bitacora_asistencias (id INTEGER PRIMARY KEY AUTOINCREMENT,uuid TEXT UNIQUE NOT NULL,ticket_codigo TEXT UNIQUE NOT NULL,contacto_id INTEGER,contacto_uuid TEXT,fecha_hora DATETIME DEFAULT (datetime('now', 'localtime')),canal TEXT NOT NULL DEFAULT 'telefono',solicitante_nombre TEXT NOT NULL,solicitante_direccion TEXT,solicitante_correo TEXT,solicitante_telefono TEXT,categoria TEXT NOT NULL,folio_lobby TEXT,motivo_consulta TEXT NOT NULL,solucion_orientacion TEXT,estado TEXT NOT NULL DEFAULT 'resuelta',representado TEXT,representado_id_lobby INTEGER,creado_por TEXT,updated_by TEXT,created_at DATETIME DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),updated_at DATETIME DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),FOREIGN KEY (contacto_id) REFERENCES contactos_asistencia(id) ON DELETE SET NULL);
+        CREATE TABLE direcciones_municipales (id INTEGER PRIMARY KEY AUTOINCREMENT,acronimo TEXT NOT NULL UNIQUE COLLATE NOCASE,nombre TEXT NOT NULL,orden INTEGER DEFAULT 0,activo INTEGER NOT NULL DEFAULT 1,created_at DATETIME DEFAULT (datetime('now', 'localtime')),updated_at DATETIME DEFAULT (datetime('now', 'localtime')));
+        CREATE TABLE auditoria_semanal (id INTEGER PRIMARY KEY AUTOINCREMENT,fecha TEXT NOT NULL,total INTEGER NOT NULL,ingresada INTEGER NOT NULL,aceptada INTEGER NOT NULL,rechazada INTEGER NOT NULL,suspendida INTEGER NOT NULL,cancelada INTEGER NOT NULL,encomendada INTEGER NOT NULL,publicada INTEGER NOT NULL,usuario TEXT,estado TEXT DEFAULT 'Cerrado');
+        INSERT INTO asistencia_categorias (id,nombre,descripcion,activo,orden) VALUES (1,'Incidencias técnicas','Problemas de plataforma',1,1),(2,'Consultas generales','Orientación',1,2);
+        INSERT INTO contactos_asistencia (id,uuid,nombre,direccion,correo,telefono,notas,activo) VALUES (1,'c0000000-0000-4000-8000-000000000001','Ana Pérez','DITEC','ana@example.cl','1234','Contacto principal',1),(2,'c0000000-0000-4000-8000-000000000002','Inactivo','DAF',NULL,NULL,NULL,0);
+        INSERT INTO bitacora_asistencias (id,uuid,ticket_codigo,contacto_id,contacto_uuid,fecha_hora,canal,solicitante_nombre,solicitante_direccion,solicitante_correo,solicitante_telefono,categoria,folio_lobby,motivo_consulta,solucion_orientacion,estado,representado,creado_por) VALUES
+          (1,'b0000000-0000-4000-8000-000000000001','AST-001',1,'c0000000-0000-4000-8000-000000000001','2026-11-10 09:00','correo','Ana Pérez','DITEC','ana@example.cl','1234','Incidencias técnicas','F-101','Error de acceso','Se restableció la cuenta','resuelta',NULL,'admin@example.cl'),
+          (2,'b0000000-0000-4000-8000-000000000002','AST-002',NULL,NULL,'2026-11-11 10:00','telefono','Luis Soto','DAF',NULL,NULL,'Consultas generales',NULL,'Consulta de plazo',NULL,'pendiente',NULL,'admin@example.cl');
+        INSERT INTO direcciones_municipales (id,acronimo,nombre,orden,activo) VALUES (1,'DITEC','Dirección de Tecnologías',1,1),(2,'DAF','Dirección de Administración y Finanzas',2,1);
+        INSERT INTO auditoria_semanal (id,fecha,total,ingresada,aceptada,rechazada,suspendida,cancelada,encomendada,publicada,usuario,estado) VALUES
           (1,'2026-11-01 09:00',4,1,2,1,0,0,0,2,'Admin Uno','Cerrado'),
           (2,'2026-11-08 09:00',4,1,2,1,0,0,0,2,'Admin Uno','En Proceso');
       `);
@@ -1182,46 +1182,122 @@ describe("consulta de solo lectura del escritorio", () => {
       sources: sources(path.join(directory, "sources")),
     });
 
-    const initialAlerts = service.local.alertsList(rootDirectory, "2026-11-10", "11-1");
+    const initialAlerts = service.local.alertsList(
+      rootDirectory,
+      "2026-11-08",
+      "11-1",
+      "user-a@maipu.cl::11-1",
+    );
     expect(initialAlerts.summary).toEqual({
+      total: 1,
+      pending: 1,
+      snoozed: 0,
+      read: 0,
+      solicitud: 1,
+      publicacion: 0,
+      agenda: 0,
+    });
+    expect(initialAlerts.items[0]?.severity).toBe("warning");
+
+    // Al marcar como leída en estado preventivo ("warning"), otro alcance de usuario no se ve afectado.
+    service.local.alertsManage(
+      rootDirectory,
+      [{ type: "solicitud", requestId: "1", state: "leida" }],
+      "11-1",
+      "user-a@maipu.cl::11-1",
+      "2026-11-08",
+    );
+    const sameDayOtherUser = service.local.alertsList(
+      rootDirectory,
+      "2026-11-08",
+      "11-1",
+      "user-b@maipu.cl::11-1",
+    );
+    expect(sameDayOtherUser.summary.pending).toBe(1);
+
+    // Al avanzar a 2026-11-10, la alerta pasa a crítica ("danger") y escala automáticamente a activa.
+    const escalatedAlerts = service.local.alertsList(
+      rootDirectory,
+      "2026-11-10",
+      "11-1",
+      "user-a@maipu.cl::11-1",
+    );
+    expect(escalatedAlerts.summary).toEqual({
       total: 2,
       pending: 2,
+      snoozed: 0,
       read: 0,
       solicitud: 1,
       publicacion: 0,
       agenda: 1,
     });
-    expect(initialAlerts.items.map((item) => `${item.type}:${item.id}`)).toEqual([
+    expect(escalatedAlerts.items.map((item) => `${item.type}:${item.id}`)).toEqual([
       "solicitud:1",
       "agenda:2",
     ]);
-    expect(initialAlerts.items[0]?.detalleMateria).toBe("Gestión hídrica");
-    expect(initialAlerts.items[1]?.detalleMateria).toBe("Plan regulador");
+    expect(escalatedAlerts.items[0]?.escalated).toBe(true);
+    expect(escalatedAlerts.items[0]?.detalleMateria).toBe("Gestión hídrica");
+    expect(escalatedAlerts.items[1]?.detalleMateria).toBe("Plan regulador");
 
+    // Marcar leída en estado crítico la mueve a leídas sin desaparecer del centro de alertas.
     service.local.alertsManage(
       rootDirectory,
       [{ type: "solicitud", requestId: "1", state: "leida" }],
       "11-1",
+      "user-a@maipu.cl::11-1",
+      "2026-11-10",
     );
-    const afterMarkRead = service.local.alertsList(rootDirectory, "2026-11-10", "11-1");
+    const afterMarkRead = service.local.alertsList(
+      rootDirectory,
+      "2026-11-10",
+      "11-1",
+      "user-a@maipu.cl::11-1",
+    );
     expect(afterMarkRead.summary.pending).toBe(1);
     expect(afterMarkRead.summary.read).toBe(1);
     expect(afterMarkRead.items.find((item) => item.id === "1")?.managedState).toBe("leida");
 
+    // Posponer la agenda hasta 2026-11-12 la oculta antes de la fecha y la reactiva al cumplirse.
     service.local.alertsManage(
       rootDirectory,
-      [{ type: "solicitud", requestId: "1", state: "borrada" }],
+      [{ type: "agenda", requestId: "2", state: "pospuesta", snoozedUntil: "2026-11-12" }],
       "11-1",
+      "user-a@maipu.cl::11-1",
+      "2026-11-10",
     );
-    const afterDelete = service.local.alertsList(rootDirectory, "2026-11-10", "11-1");
-    expect(afterDelete.summary.total).toBe(1);
-    expect(afterDelete.items.some((item) => item.id === "1")).toBe(false);
+    const afterSnooze = service.local.alertsList(
+      rootDirectory,
+      "2026-11-10",
+      "11-1",
+      "user-a@maipu.cl::11-1",
+    );
+    expect(afterSnooze.summary.pending).toBe(0);
+    expect(afterSnooze.summary.snoozed).toBe(1);
+    expect(afterSnooze.items.find((item) => item.id === "2")?.managedState).toBe("pospuesta");
+    expect(afterSnooze.items.find((item) => item.id === "2")?.snoozedUntil).toBe("2026-11-12");
+
+    service.local.alertsManage(
+      rootDirectory,
+      [{ type: "solicitud", requestId: "1", state: "activa" }],
+      "11-1",
+      "user-a@maipu.cl::11-1",
+      "2026-11-12",
+    );
+    const reactivated = service.local.alertsList(
+      rootDirectory,
+      "2026-11-12",
+      "11-1",
+      "user-a@maipu.cl::11-1",
+    );
+    expect(reactivated.items.find((item) => item.id === "1")?.managedState).toBeNull();
 
     expect(() =>
       service.local.alertsManage(
         rootDirectory,
         [{ type: "agenda", requestId: "3", state: "leida" }],
         "11-1",
+        "user-a@maipu.cl::11-1",
+        "2026-11-10",
       ),
     ).toThrow(/alcance/i);
 
@@ -1788,7 +1864,7 @@ describe("consulta de solo lectura del escritorio", () => {
               "1",
               "MU163AW2379250",
               "Alcalde",
-              "19-11-2026\nLím. 24-11-2026",
+              "19-11-2026\nDDL 24-11-2026",
               "—",
               "Ingresada",
               "DDP\n24-11-26 (+3d)",

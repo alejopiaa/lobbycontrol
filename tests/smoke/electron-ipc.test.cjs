@@ -96,6 +96,7 @@ test("preload y main aplican el contrato IPC explícito", { timeout: 60000 }, as
       "generateExcel",
       "generatePdf",
       "openEmailDraft",
+      "openExternalLink",
       "releaseFileGrant",
       "revealArtifact",
       "selectDirectory",
@@ -141,8 +142,8 @@ test("preload y main aplican el contrato IPC explícito", { timeout: 60000 }, as
     assert.equal(result.publicadasWithoutSession.error.code, "AUTH_SESSION_EXPIRED");
     assert.equal(result.sujetosPasivosWithoutSession.error.code, "AUTH_SESSION_EXPIRED");
     assert.equal(result.viajesWithoutSession.error.code, "AUTH_SESSION_EXPIRED");
-    assert.deepEqual(result.synchronizationStatus.data, { states: [] });
-    assert.deepEqual(result.synchronizationHistory.data, { items: [], hasMore: false });
+    assert.equal(result.synchronizationStatus.error.code, "AUTH_SESSION_EXPIRED");
+    assert.equal(result.synchronizationHistory.error.code, "AUTH_SESSION_EXPIRED");
     assert.equal(result.credentialStatusWithoutSession.error.code, "AUTH_SESSION_EXPIRED");
     assert.equal(result.usersSyncWithoutSession.error.code, "AUTH_SESSION_EXPIRED");
     assert.equal(result.dataSyncWithoutSession.error.code, "AUTH_SESSION_EXPIRED");

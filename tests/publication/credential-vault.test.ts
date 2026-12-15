@@ -30,6 +30,7 @@ afterEach(() => {
 class MemorySafeStorage implements CredentialStoragePort {
   public available = true;
   public backend = "dpapi";
+  public decryptCalls = 0;
 
   public async isAsyncEncryptionAvailable(): Promise<boolean> {
     return this.available;
@@ -47,6 +48,7 @@ class MemorySafeStorage implements CredentialStoragePort {
     result: string;
     shouldReEncrypt: boolean;
   }> {
+    this.decryptCalls += 1;
     return {
       result: Buffer.from(encrypted.toString().slice("protected:".length), "base64").toString(),
       shouldReEncrypt: false,
@@ -218,10 +220,23 @@ describe("credencial de publicación", () => {
       },
     ]);
     const vault = new PublisherCredentialVault(root, storage, activeRegistry);
+    // Cuando falta el archivo de metadatos públicos, status() completa la migración v1 -> v2 una sola vez.
     await expect(vault.status("admin@maipu.cl", "users")).resolves.toMatchObject({
       credentialReady: true,
       keyId: "principal-2026",
       fingerprint,
+    });
+    expect(storage.decryptCalls).toBe(1);
+    expect(fs.existsSync(path.join(root, "security", "publisher-credential.meta.json"))).toBe(true);
+    // Consultas posteriores usan solo los metadatos públicos sin volver a descifrar la clave privada.
+    await expect(vault.status("admin@maipu.cl", "users")).resolves.toMatchObject({
+      credentialReady: true,
+      keyId: "principal-2026",
+      fingerprint,
+    });
+    expect(storage.decryptCalls).toBe(1);
+    await expect(vault.status("intruso@maipu.cl", "users")).resolves.toMatchObject({
+      credentialReady: false,
     });
     await expect(
       vault.withSigner("intruso@maipu.cl", "users", async () => "no"),

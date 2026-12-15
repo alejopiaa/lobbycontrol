@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cancelOperationInputSchema,
+  externalPlatformLinkInputSchema,
   operationContracts,
   operationIdSchema,
   pdfGenerateInputSchema,
@@ -135,6 +136,25 @@ describe("contratos IPC de plataforma", () => {
         grantId,
         documentModel,
       }),
+    ).toThrow();
+  });
+
+  it("acepta únicamente identificadores numéricos válidos para enlaces externos a la plataforma", () => {
+    expect(
+      externalPlatformLinkInputSchema.parse({ kind: "solicitud", recordId: " 123456 " }),
+    ).toEqual({ kind: "solicitud", recordId: "123456" });
+    expect(
+      externalPlatformLinkInputSchema.parse({ kind: "publicada", recordId: "987654" }),
+    ).toEqual({ kind: "publicada", recordId: "987654" });
+
+    expect(() =>
+      externalPlatformLinkInputSchema.parse({
+        kind: "solicitud",
+        recordId: "https://evil.example/123",
+      }),
+    ).toThrow();
+    expect(() =>
+      externalPlatformLinkInputSchema.parse({ kind: "publicada", recordId: "abc" }),
     ).toThrow();
   });
 });

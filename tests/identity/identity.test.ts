@@ -363,11 +363,18 @@ describe("MSAL y SharePoint internos", () => {
     const cache = new EncryptedMsalCachePlugin(path.join(temporary(), "cache.bin"), safeStorage);
     let resolveResult: ((value: AuthenticationResult) => void) | undefined;
     let signOuts = 0;
+    let markInteractiveStarted: (() => void) | undefined;
+    const interactiveStarted = new Promise<void>((resolve) => {
+      markInteractiveStarted = resolve;
+    });
     const pending = new Promise<AuthenticationResult>((resolve) => {
       resolveResult = resolve;
     });
     const client = {
-      acquireTokenInteractive: async () => pending,
+      acquireTokenInteractive: async () => {
+        markInteractiveStarted?.();
+        return pending;
+      },
       signOut: async () => {
         signOuts += 1;
       },
@@ -386,6 +393,7 @@ describe("MSAL y SharePoint internos", () => {
     );
     const controller = new AbortController();
     const login = provider.authenticate(controller.signal);
+    await interactiveStarted;
     controller.abort();
     await expect(login).rejects.toMatchObject({ code: "AUTH_CANCELLED" });
     resolveResult?.({

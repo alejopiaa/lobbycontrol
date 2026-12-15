@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
@@ -12,7 +13,6 @@ import {
   SnapshotSynchronizationService,
   type MutationReceipt,
   type MutationRequest,
-  type MutationResult,
   type MutationTransport,
   type PublisherCredentialStatus,
   type RemoteMutationRecord,
@@ -63,104 +63,6 @@ function parseStates(value: unknown): readonly SynchronizationState[] {
       updatedAt: item.updatedAt,
     });
   });
-}
-
-interface LocalMutationLedger {
-  readonly operations: Record<string, MutationReceipt>;
-  readonly entities: Record<string, string>;
-}
-
-// Transporte de respaldo local en JSON cuando no existe ruta remota de SharePoint configurada.
-class LocalFileMutationTransport implements MutationTransport<unknown> {
-  public constructor(private readonly filePath: string) {}
-
-  public async findOperation(
-    operationId: string,
-    signal: AbortSignal,
-  ): Promise<MutationReceipt | null> {
-    if (signal.aborted) {
-      throw new PublicationError(
-        "OPERATION_CANCELLED",
-        "La operación fue cancelada antes de consultar su estado.",
-      );
-    }
-    const ledger = this.readLedger();
-    return ledger.operations[operationId] ?? null;
-  }
-
-  public async apply(
-    request: MutationRequest<unknown>,
-    signal: AbortSignal,
-  ): Promise<MutationResult> {
-    if (signal.aborted) {
-      throw new PublicationError(
-        "OPERATION_CANCELLED",
-        "La operación fue cancelada antes de publicar.",
-      );
-    }
-    const ledger = this.readLedger();
-    const existing = ledger.operations[request.operationId];
-    if (existing) return Object.freeze({ status: "applied", receipt: existing });
-    const key = `${request.collection}:${request.entityId}`;
-    const observedEtag = ledger.entities[key];
-    let nextEtag: string;
-    if (request.expectedEtag === "*") {
-      if (observedEtag !== undefined) {
-        return Object.freeze({ status: "conflict", currentEtag: observedEtag });
-      }
-      nextEtag = "1";
-    } else {
-      const currentEtag = observedEtag ?? request.expectedEtag;
-      if (currentEtag !== request.expectedEtag) {
-        return Object.freeze({ status: "conflict", currentEtag });
-      }
-      nextEtag = this.advanceEtag(currentEtag);
-    }
-    const receipt: MutationReceipt = Object.freeze({
-      operationId: request.operationId,
-      collection: request.collection,
-      entityId: request.entityId,
-      etag: nextEtag,
-      committedAt: new Date().toISOString(),
-    });
-    const nextLedger: LocalMutationLedger = {
-      operations: { ...ledger.operations, [request.operationId]: receipt },
-      entities: { ...ledger.entities, [key]: nextEtag },
-    };
-    this.writeLedger(nextLedger);
-    return Object.freeze({ status: "applied", receipt });
-  }
-
-  private advanceEtag(currentEtag: string): string {
-    const clean = currentEtag.replaceAll('"', "").trim();
-    const numeric = Number.parseInt(clean, 10);
-    if (Number.isSafeInteger(numeric) && numeric >= 1 && String(numeric) === clean) {
-      return String(numeric + 1);
-    }
-    return `${clean}-v2`;
-  }
-
-  private readLedger(): LocalMutationLedger {
-    try {
-      if (!fs.existsSync(this.filePath)) return { operations: {}, entities: {} };
-      const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as unknown;
-      if (!isRecord(parsed)) return { operations: {}, entities: {} };
-      const operations = isRecord(parsed.operations)
-        ? (parsed.operations as Record<string, MutationReceipt>)
-        : {};
-      const entities = isRecord(parsed.entities) ? (parsed.entities as Record<string, string>) : {};
-      return { operations, entities };
-    } catch {
-      return { operations: {}, entities: {} };
-    }
-  }
-
-  private writeLedger(ledger: LocalMutationLedger): void {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const tempFile = `${this.filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(ledger, null, 2), "utf8");
-    fs.renameSync(tempFile, this.filePath);
-  }
 }
 
 /** Superficie de sincronización y publicación expuesta por el proceso principal. */
@@ -264,9 +166,14 @@ export async function bootstrapInitialSnapshots(
     }
     const compressedFile = path.join(
       downloadsDir,
-      `bootstrap-${kind}-${manifest.operationId}.db.gz`,
+      `bootstrap-${kind}-${manifest.operationId}-${crypto.randomUUID()}.db.gz`,
     );
-    await transport.downloadBinary(kind, manifest.fileName, compressedFile, signal);
+    try {
+      await transport.downloadBinary(kind, manifest.fileName, compressedFile, signal);
+    } catch (error) {
+      await fs.promises.rm(compressedFile, { force: true }).catch(() => undefined);
+      throw error;
+    }
     return { manifest, etag: head.etag, compressedFile };
   };
 
@@ -332,7 +239,7 @@ export function createPublicationRuntime(
   const configuration = resolveSharePointConfiguration;
   const authorizedFetch = {
     request: (input: string | URL, init: RequestInit & { readonly duplex?: "half" }) =>
-      identity.sharePoint().request(input, init),
+      identity.sharePoint().request(input, init, init.signal ?? undefined),
   };
   const snapshots = () => {
     if (!snapshotTransport) {
@@ -342,16 +249,11 @@ export function createPublicationRuntime(
   };
   const mutations = (): MutationTransport<unknown> => {
     if (!mutationTransport) {
-      // Selecciona entre lista o carpeta SharePoint por variable de entorno, o respaldo JSON local sin carpeta remota.
-      const { folderServerRelativeUrl: folder } = configuration();
+      const config = configuration();
       const useFolder = process.env.LOBBY_SHAREPOINT_MUTATION_STORAGE?.trim() === "folder";
-      mutationTransport = folder
-        ? useFolder
-          ? new SharePointFolderMutationTransport(authorizedFetch, configuration())
-          : new SharePointListMutationTransport(authorizedFetch, configuration())
-        : new LocalFileMutationTransport(
-            path.join(app.getPath("userData"), "publication", "local-mutations.json"),
-          );
+      mutationTransport = useFolder
+        ? new SharePointFolderMutationTransport(authorizedFetch, config)
+        : new SharePointListMutationTransport(authorizedFetch, config);
     }
     return mutationTransport;
   };
@@ -394,8 +296,15 @@ export function createPublicationRuntime(
   };
 
   const runtime: PublicationRuntime = {
-    status: readStates,
+    status: async () => {
+      requireSession();
+      return readStates();
+    },
     history: async (limit, offset) => {
+      const session = requireSession();
+      if (session.role !== "Administrador") {
+        throw new PublicationError("PUBLISHER_FORBIDDEN", "La operación requiere administración.");
+      }
       try {
         return await persistence.request({
           operation: "sync-history",
@@ -445,20 +354,36 @@ export function createPublicationRuntime(
           {
             signal,
             ...(markCommitted ? { markCommitted } : {}),
-    // Usa un AbortController independiente para leer el ETag publicado incluso si la señal externa está por expirar.
-    install: async (manifest) => {
-      const head = await snapshots().readHead(kind, new AbortController().signal);
-              await install(
-                manifest,
-                path.join(
-                  app.getPath("userData"),
-                  "publication",
-                  "staging",
-                  `${operationId}.db.gz`,
-                ),
-                head.etag,
-                "push",
+            install: async (manifest) => {
+              const head = await snapshots().readHead(kind, AbortSignal.timeout(30_000));
+              const stagedFile = path.join(
+                app.getPath("userData"),
+                "publication",
+                "staging",
+                `${operationId}.db.gz`,
               );
+              if (fs.existsSync(stagedFile)) {
+                await install(manifest, stagedFile, head.etag, "push");
+                return;
+              }
+              // En ruta idempotente (publicado en un intento previo), descarga el snapshot verificado si falta staging.
+              const downloadsDir = path.join(app.getPath("userData"), "publication", "downloads");
+              await fs.promises.mkdir(downloadsDir, { recursive: true });
+              const tempDownload = path.join(
+                downloadsDir,
+                `idempotent-${kind}-${manifest.operationId}-${crypto.randomUUID()}.db.gz`,
+              );
+              try {
+                await snapshots().downloadBinary(
+                  kind,
+                  manifest.fileName,
+                  tempDownload,
+                  AbortSignal.timeout(60_000),
+                );
+                await install(manifest, tempDownload, head.etag, "push");
+              } finally {
+                await fs.promises.rm(tempDownload, { force: true }).catch(() => undefined);
+              }
             },
           },
         );

@@ -36,6 +36,14 @@ export class FileGrantRegistry {
     private readonly lifetimeMs = 5 * 60 * 1000,
   ) {}
 
+  private purgeExpired(now = this.now()): void {
+    for (const [grantId, grant] of this.#grants.entries()) {
+      if (grant.expiresAt <= now) {
+        this.#grants.delete(grantId);
+      }
+    }
+  }
+
   /**
    * Emite un identificador opaco para autorizar una ruta seleccionada por el usuario.
    *
@@ -45,12 +53,14 @@ export class FileGrantRegistry {
    * @returns Identificador opaco con prefijo `fg_`.
    */
   issue(ownerId: number, purpose: FileGrantPurpose, nativePath: string): string {
+    const now = this.now();
+    this.purgeExpired(now);
     const grantId = opaqueId("fg");
     this.#grants.set(grantId, {
       ownerId,
       purpose,
       nativePath,
-      expiresAt: this.now() + this.lifetimeMs,
+      expiresAt: now + this.lifetimeMs,
     });
     return grantId;
   }
@@ -64,16 +74,10 @@ export class FileGrantRegistry {
    * @returns Ruta nativa autorizada o `null` si el grant no existe, expiró o no coincide.
    */
   claim(ownerId: number, grantId: string, purpose: FileGrantPurpose): string | null {
+    const now = this.now();
+    this.purgeExpired(now);
     const grant = this.#grants.get(grantId);
-    if (
-      !grant ||
-      grant.ownerId !== ownerId ||
-      grant.purpose !== purpose ||
-      grant.expiresAt <= this.now()
-    ) {
-      if (grant?.expiresAt !== undefined && grant.expiresAt <= this.now()) {
-        this.#grants.delete(grantId);
-      }
+    if (!grant || grant.ownerId !== ownerId || grant.purpose !== purpose) {
       return null;
     }
     // Las exportaciones masivas reclaman el directorio destino múltiples veces antes de liberar explícitamente.
@@ -91,10 +95,25 @@ export class FileGrantRegistry {
    * @returns `true` si existía para ese propietario y fue eliminado.
    */
   release(ownerId: number, grantId: string): boolean {
+    this.purgeExpired();
     const grant = this.#grants.get(grantId);
     if (!grant || grant.ownerId !== ownerId) return false;
     this.#grants.delete(grantId);
     return true;
+  }
+
+  /** Elimina todos los grants asociados a una ventana específica. */
+  clearOwner(ownerId: number): void {
+    for (const [grantId, grant] of this.#grants.entries()) {
+      if (grant.ownerId === ownerId) {
+        this.#grants.delete(grantId);
+      }
+    }
+  }
+
+  /** Limpia todos los grants registrados tras finalizar la sesión activa. */
+  clearAll(): void {
+    this.#grants.clear();
   }
 }
 
@@ -114,6 +133,14 @@ export class ArtifactGrantRegistry {
     private readonly lifetimeMs = 30 * 60 * 1000,
   ) {}
 
+  private purgeExpired(now = this.now()): void {
+    for (const [artifactId, artifact] of this.#artifacts.entries()) {
+      if (artifact.expiresAt <= now) {
+        this.#artifacts.delete(artifactId);
+      }
+    }
+  }
+
   /**
    * Registra una ruta nativa generada y devuelve un identificador opaco de un solo uso.
    *
@@ -122,11 +149,13 @@ export class ArtifactGrantRegistry {
    * @returns Identificador opaco con prefijo `ar_`.
    */
   issue(ownerId: number, nativePath: string): string {
+    const now = this.now();
+    this.purgeExpired(now);
     const artifactId = opaqueId("ar");
     this.#artifacts.set(artifactId, {
       ownerId,
       nativePath,
-      expiresAt: this.now() + this.lifetimeMs,
+      expiresAt: now + this.lifetimeMs,
     });
     return artifactId;
   }
@@ -139,14 +168,27 @@ export class ArtifactGrantRegistry {
    * @returns Ruta nativa autorizada o `null` si expiró o no pertenece al invocador.
    */
   claim(ownerId: number, artifactId: string): string | null {
+    const now = this.now();
+    this.purgeExpired(now);
     const artifact = this.#artifacts.get(artifactId);
-    if (!artifact || artifact.ownerId !== ownerId || artifact.expiresAt <= this.now()) {
-      if (artifact?.expiresAt !== undefined && artifact.expiresAt <= this.now()) {
-        this.#artifacts.delete(artifactId);
-      }
+    if (!artifact || artifact.ownerId !== ownerId) {
       return null;
     }
     this.#artifacts.delete(artifactId);
     return artifact.nativePath;
+  }
+
+  /** Elimina todos los grants de artefacto asociados a una ventana específica. */
+  clearOwner(ownerId: number): void {
+    for (const [artifactId, artifact] of this.#artifacts.entries()) {
+      if (artifact.ownerId === ownerId) {
+        this.#artifacts.delete(artifactId);
+      }
+    }
+  }
+
+  /** Limpia todos los identificadores de artefacto tras cerrar la sesión activa. */
+  clearAll(): void {
+    this.#artifacts.clear();
   }
 }

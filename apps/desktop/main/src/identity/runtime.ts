@@ -31,10 +31,16 @@ class PersistenceIdentityAuthorizer implements IdentityAuthorizer {
   public constructor(
     private readonly persistence: PersistenceUtilityClient,
     private readonly persistenceRoot: string,
-    private readonly bootstrapDirectory?: (account: AuthenticatedAccount) => Promise<void>,
+    private readonly bootstrapDirectory?: (
+      account: AuthenticatedAccount,
+      signal: AbortSignal,
+    ) => Promise<void>,
   ) {}
 
-  public async authorize(account: AuthenticatedAccount): Promise<InternalAuthorization | null> {
+  public async authorize(
+    account: AuthenticatedAccount,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<InternalAuthorization | null> {
     let value: unknown;
     try {
       value = await this.persistence.request({
@@ -48,13 +54,30 @@ class PersistenceIdentityAuthorizer implements IdentityAuthorizer {
         error instanceof Error && error.message.startsWith("NO_ACTIVE_GENERATION");
       if (missingGeneration && this.bootstrapDirectory) {
         try {
-          await this.bootstrapDirectory(account);
+          await this.bootstrapDirectory(account, signal);
           value = await this.persistence.request({
             operation: "identity-authorize",
             rootDirectory: this.persistenceRoot,
             email: account.email,
           });
-        } catch {
+        } catch (bootstrapError) {
+          if (bootstrapError instanceof IdentityError) {
+            throw bootstrapError;
+          }
+          if (bootstrapError instanceof Error) {
+            const errorCode =
+              "code" in bootstrapError && typeof bootstrapError.code === "string"
+                ? bootstrapError.code
+                : (/^(SIGNATURE_INVALID|GENERATION_ROLLBACK|PUBLICATION_CANCELLED):/.exec(
+                    bootstrapError.message,
+                  )?.[1] ?? null);
+            if (errorCode === "PUBLICATION_CANCELLED") {
+              throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
+            }
+            if (errorCode === "SIGNATURE_INVALID" || errorCode === "GENERATION_ROLLBACK") {
+              throw new IdentityError(errorCode, bootstrapError.message, false);
+            }
+          }
           throw new IdentityError(
             "AUTH_DIRECTORY_UNAVAILABLE",
             "No fue posible descargar las bases iniciales verificadas desde SharePoint.",
@@ -213,7 +236,10 @@ export interface IdentityRuntimeOptions {
   /** Autorizador adicional requerido para habilitar operaciones de publicación. */
   readonly publicationAuthorizer?: PublicationAuthorizer;
   /** Hook ejecutado automáticamente cuando no existe una generación local de bases al autenticar. */
-  readonly bootstrapDirectory?: (fetchClient: SharePointHttpClient) => Promise<void>;
+  readonly bootstrapDirectory?: (
+    fetchClient: SharePointHttpClient,
+    signal: AbortSignal,
+  ) => Promise<void>;
 }
 
 /**
@@ -254,23 +280,35 @@ export function createIdentityRuntime(
       });
     });
     const bootstrapForAccount = options?.bootstrapDirectory
-      ? async (account: AuthenticatedAccount) => {
+      ? async (account: AuthenticatedAccount, signal: AbortSignal) => {
           const current = getConfiguration();
           const bootstrapClient: SharePointHttpClient = {
-            request: async (url, init = {}, signal) => {
+            request: async (url, init = {}, requestSignal) => {
               const target = new URL(url);
-              if (target.origin !== current.sharePointOrigin || target.protocol !== "https:") {
+              if (
+                target.origin !== current.sharePointOrigin ||
+                target.protocol !== "https:" ||
+                target.username ||
+                target.password
+              ) {
                 throw new IdentityError(
                   "REMOTE_TARGET_INVALID",
                   "El destino remoto no está permitido.",
                 );
               }
-              const effectiveSignal = signal ?? init.signal ?? new AbortController().signal;
+              const method = (init.method || "GET").toUpperCase();
+              if (method !== "GET" && method !== "HEAD") {
+                throw new IdentityError(
+                  "REMOTE_METHOD_FORBIDDEN",
+                  "El bootstrap inicial solo permite lecturas.",
+                );
+              }
+              const effectiveSignal = requestSignal ?? init.signal ?? signal;
               const token = await provider.accessToken(account.account, effectiveSignal);
               const headers = new Headers(init.headers);
               headers.set("Authorization", `Bearer ${token}`);
               return fetch(target.toString(), {
-                ...init,
+                method,
                 headers,
                 redirect: "error",
                 cache: "no-store",
@@ -278,7 +316,7 @@ export function createIdentityRuntime(
               });
             },
           };
-          await options.bootstrapDirectory!(bootstrapClient);
+          await options.bootstrapDirectory!(bootstrapClient, signal);
         }
       : undefined;
     session = new CanonicalSessionService(
@@ -299,9 +337,9 @@ export function createIdentityRuntime(
     );
     // Restringe el cliente de bootstrap a lecturas HTTPS para evitar escrituras previas a la autorización.
     const bootstrapForSso = options?.bootstrapDirectory
-      ? async () => {
+      ? async (_account: AuthenticatedAccount, signal: AbortSignal) => {
           const bootstrapClient: SharePointHttpClient = {
-            request: async (url, init = {}, signal) => {
+            request: async (url, init = {}, requestSignal) => {
               const target = new URL(url);
               if (target.origin !== ssoConfig.sharePointOrigin || target.protocol !== "https:") {
                 throw new IdentityError(
@@ -316,20 +354,21 @@ export function createIdentityRuntime(
                   "El bootstrap inicial solo permite lecturas.",
                 );
               }
-              const effectiveSignal = signal ?? init.signal ?? new AbortController().signal;
+              ssoProvider.assertActiveSession();
+              const effectiveSignal = requestSignal ?? init.signal ?? signal;
               const headers = new Headers(init.headers);
-              headers.set("Cookie", ssoProvider.getActiveCookieHeader());
               headers.set("X-FORMS_BASED_AUTH_ACCEPTED", "f");
               return ssoProvider.getSessionFetcher()(target.toString(), {
                 method,
                 headers: Object.fromEntries(headers.entries()),
+                credentials: "include",
                 redirect: "error",
                 cache: "no-store",
                 signal: effectiveSignal,
               });
             },
           };
-          await options.bootstrapDirectory!(bootstrapClient);
+          await options.bootstrapDirectory!(bootstrapClient, signal);
         }
       : undefined;
     session = new CanonicalSessionService(

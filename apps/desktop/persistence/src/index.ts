@@ -16,7 +16,13 @@ const parentPort = (process as NodeJS.Process & { readonly parentPort?: UtilityP
 
 if (!parentPort) throw new Error("El proceso de persistencia requiere un parentPort de Electron.");
 
-const service = new PersistenceService();
+const service = new PersistenceService(undefined, { enableReadOnlyPool: true });
+const closePersistence = () => service.close();
+process.once("SIGTERM", closePersistence);
+process.once("SIGINT", closePersistence);
+process.once("disconnect", closePersistence);
+process.once("exit", closePersistence);
+
 const READ_ONLY_OPERATIONS = new Set<string>([
   "ping",
   "active",
@@ -31,6 +37,7 @@ const READ_ONLY_OPERATIONS = new Set<string>([
   "dashboard-catalog",
   "calendar-events",
   "solicitudes-list",
+  "solicitudes-tab-counts",
   "publicadas-list",
   "viajes-list",
   "donativos-list",
@@ -71,14 +78,25 @@ parentPort.on("message", (event) => {
       const value = await executePersistenceRequest(service, request);
       parentPort.postMessage({ id: request.id, ok: true, value });
     } catch (error) {
-      parentPort.postMessage({ id: request.id, ok: false, error: publicPersistenceError(error) });
+      try {
+        parentPort.postMessage({
+          id: request.id,
+          ok: false,
+          error: publicPersistenceError(error),
+        });
+      } catch {
+        // Evita envenenar la barrera de promesas si el canal IPC ya fue cerrado.
+      }
     }
   };
 
   if (READ_ONLY_OPERATIONS.has(request.operation)) {
     // Encadena sobre writeBarrier para leer siempre un estado consistente sin bloquear otras lecturas concurrentes.
     const priorWrite = writeBarrier;
-    const readTask = priorWrite.then(execute);
+    const readTask = priorWrite
+      .catch(() => undefined)
+      .then(execute)
+      .catch(() => undefined);
     activeReads.add(readTask);
     void readTask.finally(() => activeReads.delete(readTask));
     return;
@@ -87,5 +105,9 @@ parentPort.on("message", (event) => {
   // Captura las lecturas en vuelo antes de mutar writeBarrier para garantizar exclusividad de escritura en SQLite.
   const priorWrite = writeBarrier;
   const pendingReads = [...activeReads];
-  writeBarrier = priorWrite.then(() => Promise.all(pendingReads)).then(execute);
+  writeBarrier = priorWrite
+    .catch(() => undefined)
+    .then(() => Promise.allSettled(pendingReads))
+    .then(execute)
+    .catch(() => undefined);
 });

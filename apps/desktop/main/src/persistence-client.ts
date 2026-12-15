@@ -10,6 +10,7 @@ type PersistenceRequestWithoutId = PersistenceRequest extends infer Request
   : never;
 
 interface PendingRequest {
+  readonly child: UtilityProcess;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: Error) => void;
   readonly timeout: NodeJS.Timeout;
@@ -32,6 +33,7 @@ function isPersistenceResponse(value: unknown): value is PersistenceResponse {
  */
 export class PersistenceUtilityClient {
   private child: UtilityProcess | null = null;
+  private startingChild: UtilityProcess | null = null;
   // Memoriza el arranque en curso para evitar bifurcaciones simultáneas si llegan varias consultas al inicio.
   private startPromise: Promise<void> | null = null;
   private stopped = false;
@@ -41,8 +43,8 @@ export class PersistenceUtilityClient {
    * Inicia el proceso hijo aislado de persistencia si no está activo y espera su confirmación `ping`.
    */
   public async start(): Promise<void> {
-    if (this.child) return;
     if (this.startPromise) return this.startPromise;
+    if (this.child) return;
     this.stopped = false;
     this.startPromise = (async () => {
       const entry = path.join(__dirname, "../persistence/index.js");
@@ -50,13 +52,30 @@ export class PersistenceUtilityClient {
         serviceName: "LobbyControl Persistence",
         execArgv: ["--max-old-space-size=512"],
       });
-      this.child = child;
+      this.startingChild = child;
       child.on("message", (message: unknown) => this.accept(message));
       child.once("exit", () => {
         if (this.child === child) this.child = null;
-        this.rejectAll(new Error("El proceso aislado de persistencia terminó."));
+        if (this.startingChild === child) this.startingChild = null;
+        this.rejectForChild(child, new Error("El proceso aislado de persistencia terminó."));
       });
-      await this.request({ operation: "ping" }, 10_000);
+      try {
+        await this.sendToChild(child, { operation: "ping" }, 10_000);
+        if (this.stopped) {
+          throw new Error("Persistencia fue detenida.");
+        }
+        // Publica `this.child` solo tras confirmar el ping inicial para evitar tráfico prematuro en llamadas concurrentes.
+        this.child = child;
+      } catch (error) {
+        try {
+          child.kill();
+        } catch {
+          // Ignora errores si el proceso hijo ya finalizó al momento del cleanup.
+        }
+        throw error;
+      } finally {
+        if (this.startingChild === child) this.startingChild = null;
+      }
     })();
     try {
       await this.startPromise;
@@ -76,6 +95,9 @@ export class PersistenceUtilityClient {
     request: PersistenceRequestWithoutId,
     timeoutMs = 120_000,
   ): Promise<unknown> {
+    if (this.startPromise) {
+      await this.startPromise;
+    }
     if (!this.child) {
       if (this.stopped || request.operation === "ping") {
         throw new Error("Persistencia no está iniciada.");
@@ -84,17 +106,7 @@ export class PersistenceUtilityClient {
     }
     const activeChild = this.child;
     if (!activeChild) throw new Error("Persistencia no está iniciada.");
-    const id = crypto.randomUUID();
-    return new Promise((resolve, reject) => {
-      // Termina el proceso hijo ante timeout para evitar que un bloqueo de SQLite deje colgadas futuras operaciones.
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        activeChild.kill();
-        reject(new Error("La operación de persistencia excedió el tiempo permitido."));
-      }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timeout });
-      activeChild.postMessage({ ...request, id });
-    });
+    return this.sendToChild(activeChild, request, timeoutMs);
   }
 
   /**
@@ -102,9 +114,54 @@ export class PersistenceUtilityClient {
    */
   public stop(): void {
     this.stopped = true;
-    this.child?.kill();
+    const active = this.child;
+    const starting = this.startingChild;
     this.child = null;
+    this.startingChild = null;
+    try {
+      active?.kill();
+    } catch {
+      // Ignora fallos si el hijo ya estaba cerrado.
+    }
+    if (starting && starting !== active) {
+      try {
+        starting.kill();
+      } catch {
+        // Ignora fallos si el hijo en arranque ya estaba cerrado.
+      }
+    }
     this.rejectAll(new Error("Persistencia fue detenida."));
+  }
+
+  private sendToChild(
+    activeChild: UtilityProcess,
+    request: PersistenceRequestWithoutId,
+    timeoutMs: number,
+  ): Promise<unknown> {
+    const id = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      // Termina y desvincula el proceso hijo ante timeout para no enrutar futuras operaciones a un worker moribundo.
+      const timeout = setTimeout(() => {
+        if (!this.pending.delete(id)) return;
+        if (this.child === activeChild) this.child = null;
+        if (this.startingChild === activeChild) this.startingChild = null;
+        try {
+          activeChild.kill();
+        } catch {
+          // Ignora errores si el proceso hijo ya finalizó.
+        }
+        this.rejectForChild(activeChild, new Error("El proceso aislado de persistencia terminó."));
+        reject(new Error("La operación de persistencia excedió el tiempo permitido."));
+      }, timeoutMs);
+      this.pending.set(id, { child: activeChild, resolve, reject, timeout });
+      try {
+        activeChild.postMessage({ ...request, id });
+      } catch (error) {
+        clearTimeout(timeout);
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
   }
 
   private accept(message: unknown): void {
@@ -115,6 +172,15 @@ export class PersistenceUtilityClient {
     this.pending.delete(message.id);
     if (message.ok) pending.resolve(message.value);
     else pending.reject(new Error(`${message.error.code}: ${message.error.message}`));
+  }
+
+  private rejectForChild(target: UtilityProcess, error: Error): void {
+    for (const [id, request] of this.pending.entries()) {
+      if (request.child !== target) continue;
+      clearTimeout(request.timeout);
+      this.pending.delete(id);
+      request.reject(error);
+    }
   }
 
   private rejectAll(error: Error): void {

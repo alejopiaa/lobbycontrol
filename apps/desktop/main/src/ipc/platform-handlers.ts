@@ -9,24 +9,18 @@ import {
   adminUserSchema,
   adminUserUpdateInputSchema,
   adminReadInputSchema,
-  adminReadResultSchema,
-  alertsListResultSchema,
   alertsManageInputSchema,
   artifactReferenceSchema,
   calendarEventsInputSchema,
-  calendarEventsSchema,
   dashboardAnalyticsInputSchema,
-  dashboardAnalyticsSchema,
-  dashboardFilterCatalogSchema,
-  dashboardSummarySchema,
   dataImportInputSchema,
   dataImportResultSchema,
   databaseBackupInputSchema,
   donativoListInputSchema,
-  donativoListPageSchema,
   emailDraftOpenInputSchema,
   emailDraftOpenResultSchema,
   excelGenerateInputSchema,
+  externalPlatformLinkInputSchema,
   generatedArtifactResultSchema,
   helpdeskCategoryCreateInputSchema,
   helpdeskCategoryMutationResultSchema,
@@ -44,15 +38,12 @@ import {
   helpdeskEntryMutationResultSchema,
   helpdeskEntryUpdateInputSchema,
   helpdeskReadInputSchema,
-  helpdeskReadResultSchema,
   helpdeskReorderInputSchema,
   fileGrantReferenceSchema,
   mutationOperationReceiptSchema,
   operationReceiptSchema,
   sujetoPasivoIncorporacionListInputSchema,
-  sujetoPasivoIncorporacionPageSchema,
   sujetoPasivoListInputSchema,
-  sujetoPasivoListPageSchema,
   sujetoPasivoSearchInputSchema,
   sujetoPasivoSearchResultSchema,
   pdfGenerateInputSchema,
@@ -60,7 +51,6 @@ import {
   publisherCredentialImportInputSchema,
   publisherCredentialImportOutputSchema,
   publicadaListInputSchema,
-  publicadaListPageSchema,
   reportSequenceConsumeInputSchema,
   reportSequenceConsumeResultSchema,
   reportSequenceSchema,
@@ -68,9 +58,7 @@ import {
   reportSequenceSetResultSchema,
   representationSwitchSchema,
   solicitudListInputSchema,
-  solicitudListPageSchema,
   solicitudTabCountsInputSchema,
-  solicitudTabCountsSchema,
   selectDirectoryInputSchema,
   selectDirectoryOutputSchema,
   selectOpenFileInputSchema,
@@ -80,7 +68,6 @@ import {
   telemetryLogInputSchema,
   synchronizationHistoryInputSchema,
   viajeListInputSchema,
-  viajeListPageSchema,
   type OperationId,
 } from "@lobbycontrol/contracts";
 import {
@@ -113,10 +100,39 @@ const severityMethod = {
   warning: console.warn,
 } as const;
 
+const MAX_LOG_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_QUEUED_LOGS = 200;
+const TELEMETRY_WINDOW_MS = 10_000;
+const TELEMETRY_MAX_EVENTS_PER_WINDOW = 30;
+const ensuredLogDirectories = new Set<string>();
+const telemetryRateByOwner = new Map<
+  number,
+  { windowStart: number; count: number; throttledReported: boolean }
+>();
+let logWriteQueue: Promise<void> = Promise.resolve();
+let pendingLogWrites = 0;
+
 /** Registro compartido de permisos efímeros sobre rutas de carpetas/archivos autorizadas por diálogo nativo. */
 export const fileGrantRegistry = new FileGrantRegistry();
 /** Registro compartido de tokens opacos para revelar artefactos recién generados sin exponer rutas al renderer. */
 export const artifactGrantRegistry = new ArtifactGrantRegistry();
+
+async function writeLogLineAsync(logDirectory: string, line: string): Promise<void> {
+  try {
+    if (!ensuredLogDirectories.has(logDirectory)) {
+      await fs.promises.mkdir(logDirectory, { recursive: true });
+      ensuredLogDirectories.add(logDirectory);
+    }
+    const logPath = path.join(logDirectory, "app.log");
+    const stat = await fs.promises.stat(logPath).catch(() => null);
+    if (stat && stat.size >= MAX_LOG_FILE_BYTES) {
+      await fs.promises.rename(logPath, `${logPath}.1`).catch(() => undefined);
+    }
+    await fs.promises.appendFile(logPath, line, "utf8");
+  } catch {
+    // El registro persistente es opcional cuando el runtime aún no está inicializado.
+  }
+}
 
 function appendPersistentLog(
   severity: keyof typeof severityMethod,
@@ -127,18 +143,22 @@ function appendPersistentLog(
 ): void {
   const cleanMessage = message.replace(/\r?\n+/g, " ").trim();
   severityMethod[severity](`[${source}] ${code}: ${cleanMessage}`);
+  if (pendingLogWrites >= MAX_QUEUED_LOGS) return;
+  let logDirectory: string;
   try {
-    const logDirectory = path.join(getServiceRuntime().persistenceRoot, "logs");
-    fs.mkdirSync(logDirectory, { recursive: true });
-    const detailText = details ? ` | Detalle: ${JSON.stringify(details)}` : "";
-    fs.appendFileSync(
-      path.join(logDirectory, "app.log"),
-      `[${new Date().toISOString()}] [${code}] ${cleanMessage}${detailText}\n`,
-      "utf8",
-    );
+    logDirectory = path.join(getServiceRuntime().persistenceRoot, "logs");
   } catch {
-    // El registro persistente es opcional cuando el runtime aún no está inicializado.
+    return;
   }
+  const detailText = details ? ` | Detalle: ${JSON.stringify(details)}` : "";
+  const line = `[${new Date().toISOString()}] [${code}] ${cleanMessage}${detailText}\n`;
+  pendingLogWrites += 1;
+  logWriteQueue = logWriteQueue
+    .then(() => writeLogLineAsync(logDirectory, line))
+    .catch(() => undefined)
+    .finally(() => {
+      pendingLogWrites = Math.max(0, pendingLogWrites - 1);
+    });
 }
 
 function asPublicIdentityError(error: unknown): never {
@@ -149,7 +169,7 @@ function asPublicIdentityError(error: unknown): never {
 }
 
 function asPublicPublicationError(error: unknown): never {
-  if (error instanceof PublicationError) {
+  if (error instanceof PublicationError || error instanceof IdentityError) {
     throw new PublicOperationError(error.code, error.message, error.retryable);
   }
   throw error;
@@ -157,7 +177,40 @@ function asPublicPublicationError(error: unknown): never {
 
 const APP_SYNC_TTL_MS = 30_000;
 let lastAppSyncAt: number | null = null;
+let appSyncEpoch = 0;
 let inFlightAppSync: Promise<void> | null = null;
+let inFlightAppSyncController: AbortController | null = null;
+
+function invalidateAppSyncState(): void {
+  appSyncEpoch += 1;
+  lastAppSyncAt = null;
+  inFlightAppSyncController?.abort();
+  inFlightAppSyncController = null;
+  inFlightAppSync = null;
+}
+
+function awaitWithSignal<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(
+      new PublicationError("PUBLICATION_CANCELLED", "La sincronización fue cancelada."),
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(new PublicationError("PUBLICATION_CANCELLED", "La sincronización fue cancelada."));
+    signal.addEventListener("abort", onAbort, { once: true });
+    task.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 /**
  * Reconcilia mutaciones remotas de `app.db` desde SharePoint respetando un TTL de caché
@@ -170,13 +223,14 @@ async function syncAppFromSharePoint(signal: AbortSignal, force = false): Promis
   if (!force && lastAppSyncAt !== null && Date.now() - lastAppSyncAt < APP_SYNC_TTL_MS) {
     return;
   }
-  if (inFlightAppSync) {
-    return inFlightAppSync;
-  }
-  const runtime = getServiceRuntime();
-  inFlightAppSync = (async () => {
-    try {
-      const mutations = await runtime.publication.listMutations(signal);
+  if (!inFlightAppSync) {
+    const runtime = getServiceRuntime();
+    const syncEpoch = appSyncEpoch;
+    const controller = new AbortController();
+    inFlightAppSyncController = controller;
+    inFlightAppSync = (async () => {
+      const mutations = await runtime.publication.listMutations(controller.signal);
+      if (syncEpoch !== appSyncEpoch) return;
       if (mutations.length > 0) {
         await runtime.persistence.request({
           operation: "app-reconcile",
@@ -191,14 +245,21 @@ async function syncAppFromSharePoint(signal: AbortSignal, force = false): Promis
           })),
         });
       }
-      lastAppSyncAt = Date.now();
-    } catch (error) {
-      if (force) throw error;
-    }
-  })().finally(() => {
-    inFlightAppSync = null;
-  });
-  return inFlightAppSync;
+      if (syncEpoch === appSyncEpoch) {
+        lastAppSyncAt = Date.now();
+      }
+    })().finally(() => {
+      if (inFlightAppSyncController === controller) {
+        inFlightAppSyncController = null;
+        inFlightAppSync = null;
+      }
+    });
+  }
+  try {
+    await awaitWithSignal(inFlightAppSync, signal);
+  } catch (error) {
+    if (force) throw error;
+  }
 }
 
 /**
@@ -257,7 +318,7 @@ async function syncPublishedAppMutation(
 const authLogin: OperationHandler = async (context) => {
   try {
     const session = await getServiceRuntime().identity.session.login(context.signal);
-    lastAppSyncAt = null;
+    invalidateAppSyncState();
     context.markCommitted();
     return session;
   } catch (error) {
@@ -268,29 +329,18 @@ const authLogin: OperationHandler = async (context) => {
 const adminRead: OperationHandler = async (context, payload) => {
   const input = adminReadInputSchema.parse(payload);
   const { forceSync, skipRemoteSync, ...query } = input;
-  const runtime = getServiceRuntime();
-  const session = runtime.identity.session.getSession();
-  if (!session)
-    throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
-  if (session.role !== "Administrador")
-    throw new PublicOperationError(
-      "AUTH_FORBIDDEN",
-      "Se requiere rol de Administrador para consultar la administración.",
-      false,
-    );
+  const { runtime } = requireAdminSession("consultar la administración");
   try {
     if (forceSync || !skipRemoteSync) {
       await syncAppFromSharePoint(context.signal, Boolean(forceSync));
     }
-    return adminReadResultSchema.parse(
-      await runtime.persistence.request({
-        operation: "admin-read",
-        rootDirectory: runtime.persistenceRoot,
-        query,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "admin-read",
+      rootDirectory: runtime.persistenceRoot,
+      query,
+    });
   } catch (error) {
-    if (error instanceof PublicationError) {
+    if (error instanceof PublicationError || error instanceof IdentityError) {
       return asPublicPublicationError(error);
     }
     throw new PublicOperationError(
@@ -303,8 +353,10 @@ const adminRead: OperationHandler = async (context, payload) => {
 
 const auditCreate: OperationHandler = async (context, payload) => {
   const input = adminAuditCreateInputSchema.parse(payload);
-  const { runtime, session } = requireAdminSession();
+  const { runtime, session } = requireAdminSession("registrar auditorías administrativas");
   const operatorName = session.displayName || session.email;
+  let created: { etag: string; audit: { id: string; [key: string]: unknown } } | null = null;
+  let remoteCommitted = false;
   try {
     await syncAppFromSharePoint(context.signal);
     const raw = (await runtime.persistence.request({
@@ -315,6 +367,7 @@ const auditCreate: OperationHandler = async (context, payload) => {
       operationId: context.requestId,
       publishedEtag: undefined,
     })) as { etag: string; audit: { id: string; [key: string]: unknown } };
+    created = raw;
     const etag = await syncPublishedAppMutation(
       "audit_weekly",
       raw.audit.id,
@@ -322,7 +375,10 @@ const auditCreate: OperationHandler = async (context, payload) => {
       { ...input, id: raw.audit.id, user: operatorName },
       "*",
       context.signal,
-      () => context.markCommitted(),
+      () => {
+        remoteCommitted = true;
+        context.markCommitted();
+      },
     );
     return adminAuditMutationResultSchema.parse({
       operationId: context.requestId,
@@ -331,6 +387,18 @@ const auditCreate: OperationHandler = async (context, payload) => {
       audit: { ...raw.audit, etag },
     });
   } catch (error) {
+    // Revierte la inserción local si la publicación remota falló antes de confirmar compromiso.
+    if (created && !remoteCommitted) {
+      await runtime.persistence
+        .request({
+          operation: "audit-delete",
+          rootDirectory: runtime.persistenceRoot,
+          input: { id: created.audit.id, expectedEtag: created.etag },
+          operationId: `${context.requestId}-rollback`,
+          publishedEtag: undefined,
+        })
+        .catch(() => undefined);
+    }
     return asPublicAppMutationError(
       error,
       "AUDIT_CREATE_FAILED",
@@ -341,7 +409,7 @@ const auditCreate: OperationHandler = async (context, payload) => {
 
 const auditUpdate: OperationHandler = async (context, payload) => {
   const input = adminAuditUpdateInputSchema.parse(payload);
-  const { runtime, session } = requireAdminSession();
+  const { runtime, session } = requireAdminSession("actualizar auditorías administrativas");
   const operatorName = session.displayName || session.email;
   try {
     // Publicar primero en SharePoint evita corromper el ETag local si el remoto rechaza con conflicto.
@@ -384,7 +452,7 @@ const auditUpdate: OperationHandler = async (context, payload) => {
 
 const auditDelete: OperationHandler = async (context, payload) => {
   const input = adminAuditDeleteInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("eliminar auditorías administrativas");
   try {
     const etag = await syncPublishedAppMutation(
       "audit_weekly",
@@ -424,7 +492,9 @@ const auditDelete: OperationHandler = async (context, payload) => {
 const authLogout: OperationHandler = async (context) => {
   try {
     await getServiceRuntime().identity.session.logout();
-    lastAppSyncAt = null;
+    invalidateAppSyncState();
+    fileGrantRegistry.clearAll();
+    artifactGrantRegistry.clearAll();
     context.markCommitted();
     return operationReceiptSchema.parse({ operationId: context.requestId, committed: true });
   } catch (error) {
@@ -484,14 +554,12 @@ const dashboardSummary: OperationHandler = async () => {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
   try {
-    return dashboardSummarySchema.parse(
-      await runtime.persistence.request({
-        operation: "dashboard-summary",
-        rootDirectory: runtime.persistenceRoot,
-        today: localDate(),
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "dashboard-summary",
+      rootDirectory: runtime.persistenceRoot,
+      today: localDate(),
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "DASHBOARD_UNAVAILABLE",
@@ -509,15 +577,13 @@ const dashboardAnalytics: OperationHandler = async (_context, payload) => {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
   try {
-    return dashboardAnalyticsSchema.parse(
-      await runtime.persistence.request({
-        operation: "dashboard-analytics",
-        rootDirectory: runtime.persistenceRoot,
-        today: localDate(),
-        query: input,
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "dashboard-analytics",
+      rootDirectory: runtime.persistenceRoot,
+      today: localDate(),
+      query: input,
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "DASHBOARD_ANALYTICS_UNAVAILABLE",
@@ -534,13 +600,11 @@ const dashboardCatalog: OperationHandler = async () => {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
   try {
-    return dashboardFilterCatalogSchema.parse(
-      await runtime.persistence.request({
-        operation: "dashboard-catalog",
-        rootDirectory: runtime.persistenceRoot,
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "dashboard-catalog",
+      rootDirectory: runtime.persistenceRoot,
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "DASHBOARD_CATALOG_UNAVAILABLE",
@@ -557,14 +621,12 @@ const donativosList: OperationHandler = async (_context, payload) => {
   if (!session)
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   try {
-    return donativoListPageSchema.parse(
-      await runtime.persistence.request({
-        operation: "donativos-list",
-        rootDirectory: runtime.persistenceRoot,
-        query: input,
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "donativos-list",
+      rootDirectory: runtime.persistenceRoot,
+      query: input,
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "DONATIONS_UNAVAILABLE",
@@ -574,16 +636,21 @@ const donativosList: OperationHandler = async (_context, payload) => {
   }
 };
 
-function requireAdminSession() {
+function requireSession() {
   const runtime = getServiceRuntime();
   const session = runtime.identity.session.getSession();
   if (!session) {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
+  return { runtime, session };
+}
+
+function requireAdminSession(scope: string) {
+  const { runtime, session } = requireSession();
   if (session.role !== "Administrador") {
     throw new PublicOperationError(
       "AUTH_FORBIDDEN",
-      "Se requiere rol de Administrador para operar sobre la mesa de ayuda.",
+      `Se requiere rol de Administrador para ${scope}.`,
       false,
     );
   }
@@ -596,7 +663,7 @@ function asPublicAppMutationError(
   fallbackMessage: string,
 ): never {
   if (error instanceof PublicOperationError) throw error;
-  if (error instanceof PublicationError) {
+  if (error instanceof PublicationError || error instanceof IdentityError) {
     throw new PublicOperationError(error.code, error.message, error.retryable);
   }
   if (error instanceof Error) {
@@ -630,7 +697,7 @@ function adminUserMutation(type: "create" | "update" | "delete"): OperationHandl
           ? adminUserUpdateInputSchema
           : adminUserDeleteInputSchema
     ).parse(payload);
-    const { runtime, session } = requireAdminSession();
+    const { runtime, session } = requireAdminSession("administrar usuarios del directorio");
     if (!session.canPublish) {
       throw new PublicOperationError(
         "PUBLISHER_FORBIDDEN",
@@ -656,7 +723,7 @@ function adminUserMutation(type: "create" | "update" | "delete"): OperationHandl
         throw new Error("USER_STAGE_INVALID: El archivo preparado no es válido.");
       }
       const user = staged.user === null ? null : adminUserSchema.parse(staged.user);
-      await runtime.publication.publishSnapshot(
+      const published = await runtime.publication.publishSnapshot(
         "users",
         filePath,
         context.requestId,
@@ -664,11 +731,17 @@ function adminUserMutation(type: "create" | "update" | "delete"): OperationHandl
         () => context.markCommitted(),
         current.etag,
       );
-      if (staged.requiresLogin) await runtime.identity.session.logout();
+      if (staged.requiresLogin) {
+        await runtime.identity.session.logout();
+        invalidateAppSyncState();
+        fileGrantRegistry.clearAll();
+        artifactGrantRegistry.clearAll();
+      }
       if (type === "delete") {
         return mutationOperationReceiptSchema.parse({
           operationId: context.requestId,
           committed: true,
+          etag: published.etag,
         });
       }
       if (!user) throw new Error("USER_STAGE_INVALID: No se obtuvo el usuario guardado.");
@@ -697,18 +770,16 @@ function adminUserMutation(type: "create" | "update" | "delete"): OperationHandl
 const helpdeskRead: OperationHandler = async (context, payload) => {
   const input = helpdeskReadInputSchema.parse(payload);
   const { forceSync, ...query } = input;
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("consultar la mesa de ayuda");
   try {
     await syncAppFromSharePoint(context.signal, Boolean(forceSync));
-    return helpdeskReadResultSchema.parse(
-      await runtime.persistence.request({
-        operation: "helpdesk-read",
-        rootDirectory: runtime.persistenceRoot,
-        query,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "helpdesk-read",
+      rootDirectory: runtime.persistenceRoot,
+      query,
+    });
   } catch (error) {
-    if (error instanceof PublicationError) {
+    if (error instanceof PublicationError || error instanceof IdentityError) {
       return asPublicPublicationError(error);
     }
     throw new PublicOperationError(
@@ -721,7 +792,12 @@ const helpdeskRead: OperationHandler = async (context, payload) => {
 
 const helpdeskEntryCreate: OperationHandler = async (context, payload) => {
   const input = helpdeskEntryCreateInputSchema.parse(payload);
-  const { runtime, session } = requireAdminSession();
+  const { runtime, session } = requireAdminSession("registrar atenciones en la mesa de ayuda");
+  let created: {
+    etag: string;
+    ticket: { id: string; code: string; [key: string]: unknown };
+  } | null = null;
+  let remoteCommitted = false;
   try {
     const raw = (await runtime.persistence.request({
       operation: "helpdesk-entry-create",
@@ -731,6 +807,7 @@ const helpdeskEntryCreate: OperationHandler = async (context, payload) => {
       operationId: context.requestId,
       publishedEtag: undefined,
     })) as { etag: string; ticket: { id: string; code: string; [key: string]: unknown } };
+    created = raw;
     const etag = await syncPublishedAppMutation(
       "helpdesk_entries",
       raw.ticket.id,
@@ -738,7 +815,10 @@ const helpdeskEntryCreate: OperationHandler = async (context, payload) => {
       { ...input, id: raw.ticket.id, code: raw.ticket.code },
       "*",
       context.signal,
-      () => context.markCommitted(),
+      () => {
+        remoteCommitted = true;
+        context.markCommitted();
+      },
     );
     return helpdeskEntryMutationResultSchema.parse({
       operationId: context.requestId,
@@ -747,6 +827,17 @@ const helpdeskEntryCreate: OperationHandler = async (context, payload) => {
       ticket: { ...raw.ticket, etag },
     });
   } catch (error) {
+    if (created && !remoteCommitted) {
+      await runtime.persistence
+        .request({
+          operation: "helpdesk-entry-delete",
+          rootDirectory: runtime.persistenceRoot,
+          input: { id: created.ticket.id, expectedEtag: created.etag },
+          operationId: `${context.requestId}-rollback`,
+          publishedEtag: undefined,
+        })
+        .catch(() => undefined);
+    }
     return asPublicAppMutationError(
       error,
       "HELPDESK_ENTRY_CREATE_FAILED",
@@ -757,15 +848,8 @@ const helpdeskEntryCreate: OperationHandler = async (context, payload) => {
 
 const helpdeskEntryUpdate: OperationHandler = async (context, payload) => {
   const input = helpdeskEntryUpdateInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("actualizar atenciones en la mesa de ayuda");
   try {
-    const raw = (await runtime.persistence.request({
-      operation: "helpdesk-entry-update",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    })) as { etag: string; ticket: { [key: string]: unknown } };
     const etag = await syncPublishedAppMutation(
       "helpdesk_entries",
       input.id,
@@ -774,7 +858,15 @@ const helpdeskEntryUpdate: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    const raw = (await runtime.persistence.request({
+      operation: "helpdesk-entry-update",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    })) as { etag: string; ticket: { [key: string]: unknown } };
     return helpdeskEntryMutationResultSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -792,15 +884,8 @@ const helpdeskEntryUpdate: OperationHandler = async (context, payload) => {
 
 const helpdeskEntryDelete: OperationHandler = async (context, payload) => {
   const input = helpdeskEntityDeleteInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("eliminar atenciones en la mesa de ayuda");
   try {
-    await runtime.persistence.request({
-      operation: "helpdesk-entry-delete",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    });
     const etag = await syncPublishedAppMutation(
       "helpdesk_entries",
       input.id,
@@ -809,7 +894,15 @@ const helpdeskEntryDelete: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    await runtime.persistence.request({
+      operation: "helpdesk-entry-delete",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    });
     return mutationOperationReceiptSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -826,7 +919,9 @@ const helpdeskEntryDelete: OperationHandler = async (context, payload) => {
 
 const helpdeskContactCreate: OperationHandler = async (context, payload) => {
   const input = helpdeskContactCreateInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("crear contactos en la mesa de ayuda");
+  let created: { etag: string; contact: { id: string; [key: string]: unknown } } | null = null;
+  let remoteCommitted = false;
   try {
     const raw = (await runtime.persistence.request({
       operation: "helpdesk-contact-create",
@@ -835,6 +930,7 @@ const helpdeskContactCreate: OperationHandler = async (context, payload) => {
       operationId: context.requestId,
       publishedEtag: undefined,
     })) as { etag: string; contact: { id: string; [key: string]: unknown } };
+    created = raw;
     const etag = await syncPublishedAppMutation(
       "helpdesk_contacts",
       raw.contact.id,
@@ -842,7 +938,10 @@ const helpdeskContactCreate: OperationHandler = async (context, payload) => {
       { ...input, id: raw.contact.id },
       "*",
       context.signal,
-      () => context.markCommitted(),
+      () => {
+        remoteCommitted = true;
+        context.markCommitted();
+      },
     );
     return helpdeskContactMutationResultSchema.parse({
       operationId: context.requestId,
@@ -851,6 +950,17 @@ const helpdeskContactCreate: OperationHandler = async (context, payload) => {
       contact: { ...raw.contact, etag },
     });
   } catch (error) {
+    if (created && !remoteCommitted) {
+      await runtime.persistence
+        .request({
+          operation: "helpdesk-contact-delete",
+          rootDirectory: runtime.persistenceRoot,
+          input: { id: created.contact.id, expectedEtag: created.etag },
+          operationId: `${context.requestId}-rollback`,
+          publishedEtag: undefined,
+        })
+        .catch(() => undefined);
+    }
     return asPublicAppMutationError(
       error,
       "HELPDESK_CONTACT_CREATE_FAILED",
@@ -861,15 +971,8 @@ const helpdeskContactCreate: OperationHandler = async (context, payload) => {
 
 const helpdeskContactUpdate: OperationHandler = async (context, payload) => {
   const input = helpdeskContactUpdateInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("actualizar contactos en la mesa de ayuda");
   try {
-    const raw = (await runtime.persistence.request({
-      operation: "helpdesk-contact-update",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    })) as { etag: string; contact: { [key: string]: unknown } };
     const etag = await syncPublishedAppMutation(
       "helpdesk_contacts",
       input.id,
@@ -878,7 +981,15 @@ const helpdeskContactUpdate: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    const raw = (await runtime.persistence.request({
+      operation: "helpdesk-contact-update",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    })) as { etag: string; contact: { [key: string]: unknown } };
     return helpdeskContactMutationResultSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -896,15 +1007,8 @@ const helpdeskContactUpdate: OperationHandler = async (context, payload) => {
 
 const helpdeskContactDelete: OperationHandler = async (context, payload) => {
   const input = helpdeskEntityDeleteInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("eliminar contactos en la mesa de ayuda");
   try {
-    await runtime.persistence.request({
-      operation: "helpdesk-contact-delete",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    });
     const etag = await syncPublishedAppMutation(
       "helpdesk_contacts",
       input.id,
@@ -913,7 +1017,15 @@ const helpdeskContactDelete: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    await runtime.persistence.request({
+      operation: "helpdesk-contact-delete",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    });
     return mutationOperationReceiptSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -930,24 +1042,37 @@ const helpdeskContactDelete: OperationHandler = async (context, payload) => {
 
 const helpdeskContactMerge: OperationHandler = async (context, payload) => {
   const input = helpdeskContactMergeInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("fusionar contactos en la mesa de ayuda");
+  const { targetContact, ...persistenceInput } = input;
   try {
+    const remotePayload = targetContact
+      ? {
+          ...persistenceInput,
+          targetContact,
+          name: targetContact.name,
+          department: targetContact.department,
+          email: targetContact.email,
+          phone: targetContact.phone,
+          notes: targetContact.notes,
+        }
+      : persistenceInput;
+    const etag = await syncPublishedAppMutation(
+      "helpdesk_contacts",
+      persistenceInput.targetId,
+      context.requestId,
+      remotePayload,
+      persistenceInput.expectedEtag,
+      context.signal,
+      () => context.markCommitted(),
+      false,
+    );
     const raw = (await runtime.persistence.request({
       operation: "helpdesk-contact-merge",
       rootDirectory: runtime.persistenceRoot,
-      input,
+      input: persistenceInput,
       operationId: context.requestId,
-      publishedEtag: undefined,
+      publishedEtag: etag,
     })) as Record<string, unknown>;
-    const etag = await syncPublishedAppMutation(
-      "helpdesk_contacts",
-      input.targetId,
-      context.requestId,
-      input,
-      input.expectedEtag,
-      context.signal,
-      () => context.markCommitted(),
-    );
     return helpdeskContactMergeResultSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -965,7 +1090,9 @@ const helpdeskContactMerge: OperationHandler = async (context, payload) => {
 
 const helpdeskCategoryCreate: OperationHandler = async (context, payload) => {
   const input = helpdeskCategoryCreateInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("crear categorías en la mesa de ayuda");
+  let created: { etag: string; category: { id: string; [key: string]: unknown } } | null = null;
+  let remoteCommitted = false;
   try {
     const raw = (await runtime.persistence.request({
       operation: "helpdesk-category-create",
@@ -974,6 +1101,7 @@ const helpdeskCategoryCreate: OperationHandler = async (context, payload) => {
       operationId: context.requestId,
       publishedEtag: undefined,
     })) as { etag: string; category: { id: string; [key: string]: unknown } };
+    created = raw;
     const etag = await syncPublishedAppMutation(
       "helpdesk_categories",
       raw.category.id,
@@ -981,7 +1109,10 @@ const helpdeskCategoryCreate: OperationHandler = async (context, payload) => {
       { ...input, id: raw.category.id },
       "*",
       context.signal,
-      () => context.markCommitted(),
+      () => {
+        remoteCommitted = true;
+        context.markCommitted();
+      },
     );
     return helpdeskCategoryMutationResultSchema.parse({
       operationId: context.requestId,
@@ -990,6 +1121,17 @@ const helpdeskCategoryCreate: OperationHandler = async (context, payload) => {
       category: { ...raw.category, etag },
     });
   } catch (error) {
+    if (created && !remoteCommitted) {
+      await runtime.persistence
+        .request({
+          operation: "helpdesk-category-delete",
+          rootDirectory: runtime.persistenceRoot,
+          input: { id: created.category.id, expectedEtag: created.etag },
+          operationId: `${context.requestId}-rollback`,
+          publishedEtag: undefined,
+        })
+        .catch(() => undefined);
+    }
     return asPublicAppMutationError(
       error,
       "HELPDESK_CATEGORY_CREATE_FAILED",
@@ -1000,15 +1142,8 @@ const helpdeskCategoryCreate: OperationHandler = async (context, payload) => {
 
 const helpdeskCategoryUpdate: OperationHandler = async (context, payload) => {
   const input = helpdeskCategoryUpdateInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("actualizar categorías en la mesa de ayuda");
   try {
-    const raw = (await runtime.persistence.request({
-      operation: "helpdesk-category-update",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    })) as { etag: string; category: { [key: string]: unknown } };
     const etag = await syncPublishedAppMutation(
       "helpdesk_categories",
       input.id,
@@ -1017,7 +1152,15 @@ const helpdeskCategoryUpdate: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    const raw = (await runtime.persistence.request({
+      operation: "helpdesk-category-update",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    })) as { etag: string; category: { [key: string]: unknown } };
     return helpdeskCategoryMutationResultSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -1035,15 +1178,8 @@ const helpdeskCategoryUpdate: OperationHandler = async (context, payload) => {
 
 const helpdeskCategoryDelete: OperationHandler = async (context, payload) => {
   const input = helpdeskEntityDeleteInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("eliminar categorías en la mesa de ayuda");
   try {
-    await runtime.persistence.request({
-      operation: "helpdesk-category-delete",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    });
     const etag = await syncPublishedAppMutation(
       "helpdesk_categories",
       input.id,
@@ -1052,7 +1188,15 @@ const helpdeskCategoryDelete: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    await runtime.persistence.request({
+      operation: "helpdesk-category-delete",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    });
     return mutationOperationReceiptSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -1069,15 +1213,8 @@ const helpdeskCategoryDelete: OperationHandler = async (context, payload) => {
 
 const helpdeskCategoryReorder: OperationHandler = async (context, payload) => {
   const input = helpdeskReorderInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("reordenar categorías en la mesa de ayuda");
   try {
-    await runtime.persistence.request({
-      operation: "helpdesk-category-reorder",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    });
     const etag = await syncPublishedAppMutation(
       "helpdesk_categories",
       "__order__",
@@ -1086,7 +1223,15 @@ const helpdeskCategoryReorder: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    await runtime.persistence.request({
+      operation: "helpdesk-category-reorder",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    });
     return mutationOperationReceiptSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -1103,7 +1248,9 @@ const helpdeskCategoryReorder: OperationHandler = async (context, payload) => {
 
 const departmentCreate: OperationHandler = async (context, payload) => {
   const input = helpdeskDepartmentCreateInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("crear direcciones en la mesa de ayuda");
+  let created: { etag: string; department: { id: string; [key: string]: unknown } } | null = null;
+  let remoteCommitted = false;
   try {
     const raw = (await runtime.persistence.request({
       operation: "helpdesk-department-create",
@@ -1112,6 +1259,7 @@ const departmentCreate: OperationHandler = async (context, payload) => {
       operationId: context.requestId,
       publishedEtag: undefined,
     })) as { etag: string; department: { id: string; [key: string]: unknown } };
+    created = raw;
     const etag = await syncPublishedAppMutation(
       "departments",
       raw.department.id,
@@ -1119,7 +1267,10 @@ const departmentCreate: OperationHandler = async (context, payload) => {
       { ...input, id: raw.department.id },
       "*",
       context.signal,
-      () => context.markCommitted(),
+      () => {
+        remoteCommitted = true;
+        context.markCommitted();
+      },
     );
     return helpdeskDepartmentMutationResultSchema.parse({
       operationId: context.requestId,
@@ -1128,6 +1279,17 @@ const departmentCreate: OperationHandler = async (context, payload) => {
       department: { ...raw.department, etag },
     });
   } catch (error) {
+    if (created && !remoteCommitted) {
+      await runtime.persistence
+        .request({
+          operation: "helpdesk-department-delete",
+          rootDirectory: runtime.persistenceRoot,
+          input: { id: created.department.id, expectedEtag: created.etag },
+          operationId: `${context.requestId}-rollback`,
+          publishedEtag: undefined,
+        })
+        .catch(() => undefined);
+    }
     return asPublicAppMutationError(
       error,
       "DEPARTMENT_CREATE_FAILED",
@@ -1138,15 +1300,8 @@ const departmentCreate: OperationHandler = async (context, payload) => {
 
 const departmentUpdate: OperationHandler = async (context, payload) => {
   const input = helpdeskDepartmentUpdateInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("actualizar direcciones en la mesa de ayuda");
   try {
-    const raw = (await runtime.persistence.request({
-      operation: "helpdesk-department-update",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    })) as { etag: string; department: { [key: string]: unknown } };
     const etag = await syncPublishedAppMutation(
       "departments",
       input.id,
@@ -1155,7 +1310,15 @@ const departmentUpdate: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    const raw = (await runtime.persistence.request({
+      operation: "helpdesk-department-update",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    })) as { etag: string; department: { [key: string]: unknown } };
     return helpdeskDepartmentMutationResultSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -1173,15 +1336,8 @@ const departmentUpdate: OperationHandler = async (context, payload) => {
 
 const departmentDelete: OperationHandler = async (context, payload) => {
   const input = helpdeskEntityDeleteInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("eliminar direcciones en la mesa de ayuda");
   try {
-    await runtime.persistence.request({
-      operation: "helpdesk-department-delete",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    });
     const etag = await syncPublishedAppMutation(
       "departments",
       input.id,
@@ -1190,7 +1346,15 @@ const departmentDelete: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    await runtime.persistence.request({
+      operation: "helpdesk-department-delete",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    });
     return mutationOperationReceiptSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -1207,15 +1371,8 @@ const departmentDelete: OperationHandler = async (context, payload) => {
 
 const departmentReorder: OperationHandler = async (context, payload) => {
   const input = helpdeskReorderInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("reordenar direcciones en la mesa de ayuda");
   try {
-    await runtime.persistence.request({
-      operation: "helpdesk-department-reorder",
-      rootDirectory: runtime.persistenceRoot,
-      input,
-      operationId: context.requestId,
-      publishedEtag: undefined,
-    });
     const etag = await syncPublishedAppMutation(
       "departments",
       "__order__",
@@ -1224,7 +1381,15 @@ const departmentReorder: OperationHandler = async (context, payload) => {
       input.expectedEtag,
       context.signal,
       () => context.markCommitted(),
+      false,
     );
+    await runtime.persistence.request({
+      operation: "helpdesk-department-reorder",
+      rootDirectory: runtime.persistenceRoot,
+      input,
+      operationId: context.requestId,
+      publishedEtag: etag,
+    });
     return mutationOperationReceiptSchema.parse({
       operationId: context.requestId,
       committed: true,
@@ -1247,14 +1412,12 @@ const calendarEventsList: OperationHandler = async (_context, payload) => {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
   try {
-    return calendarEventsSchema.parse(
-      await runtime.persistence.request({
-        operation: "calendar-events",
-        rootDirectory: runtime.persistenceRoot,
-        query: input,
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "calendar-events",
+      rootDirectory: runtime.persistenceRoot,
+      query: input,
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "CALENDAR_UNAVAILABLE",
@@ -1272,14 +1435,12 @@ const solicitudesList: OperationHandler = async (_context, payload) => {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
   try {
-    return solicitudListPageSchema.parse(
-      await runtime.persistence.request({
-        operation: "solicitudes-list",
-        rootDirectory: runtime.persistenceRoot,
-        query: input,
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "solicitudes-list",
+      rootDirectory: runtime.persistenceRoot,
+      query: input,
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "REQUESTS_UNAVAILABLE",
@@ -1297,14 +1458,12 @@ const solicitudesTabCounts: OperationHandler = async (_context, payload) => {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
   try {
-    return solicitudTabCountsSchema.parse(
-      await runtime.persistence.request({
-        operation: "solicitudes-tab-counts",
-        rootDirectory: runtime.persistenceRoot,
-        query: input,
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "solicitudes-tab-counts",
+      rootDirectory: runtime.persistenceRoot,
+      query: input,
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "REQUESTS_UNAVAILABLE",
@@ -1322,14 +1481,12 @@ const publicadasList: OperationHandler = async (_context, payload) => {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
   try {
-    return publicadaListPageSchema.parse(
-      await runtime.persistence.request({
-        operation: "publicadas-list",
-        rootDirectory: runtime.persistenceRoot,
-        query: input,
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "publicadas-list",
+      rootDirectory: runtime.persistenceRoot,
+      query: input,
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "PUBLISHED_UNAVAILABLE",
@@ -1357,13 +1514,11 @@ const sujetosPasivosList: OperationHandler = async (_context, payload) => {
   const input = sujetoPasivoListInputSchema.parse(payload);
   const runtime = requirePassiveSubjectReadRuntime();
   try {
-    return sujetoPasivoListPageSchema.parse(
-      await runtime.persistence.request({
-        operation: "sujetos-pasivos-list",
-        rootDirectory: runtime.persistenceRoot,
-        query: input,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "sujetos-pasivos-list",
+      rootDirectory: runtime.persistenceRoot,
+      query: input,
+    });
   } catch {
     throw new PublicOperationError(
       "PASSIVE_SUBJECTS_UNAVAILABLE",
@@ -1377,13 +1532,11 @@ const sujetosPasivosIncorporacionesList: OperationHandler = async (_context, pay
   const input = sujetoPasivoIncorporacionListInputSchema.parse(payload);
   const runtime = requirePassiveSubjectReadRuntime();
   try {
-    return sujetoPasivoIncorporacionPageSchema.parse(
-      await runtime.persistence.request({
-        operation: "sujetos-pasivos-incorporaciones-list",
-        rootDirectory: runtime.persistenceRoot,
-        query: input,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "sujetos-pasivos-incorporaciones-list",
+      rootDirectory: runtime.persistenceRoot,
+      query: input,
+    });
   } catch {
     throw new PublicOperationError(
       "PASSIVE_SUBJECTS_UNAVAILABLE",
@@ -1395,7 +1548,7 @@ const sujetosPasivosIncorporacionesList: OperationHandler = async (_context, pay
 
 const sujetosPasivosSearch: OperationHandler = async (_context, payload) => {
   const input = sujetoPasivoSearchInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("buscar sujetos pasivos en la mesa de ayuda");
   try {
     const items = await runtime.persistence.request({
       operation: "sujeto-pasivo-search",
@@ -1419,14 +1572,12 @@ const viajesList: OperationHandler = async (_context, payload) => {
   if (!session)
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   try {
-    return viajeListPageSchema.parse(
-      await runtime.persistence.request({
-        operation: "viajes-list",
-        rootDirectory: runtime.persistenceRoot,
-        query: input,
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "viajes-list",
+      rootDirectory: runtime.persistenceRoot,
+      query: input,
+      targetRut: session.representation?.rut ?? null,
+    });
   } catch {
     throw new PublicOperationError(
       "TRAVELS_UNAVAILABLE",
@@ -1440,7 +1591,7 @@ const synchronizeSnapshot =
   (kind: "data" | "users"): OperationHandler =>
   async (context) => {
     try {
-      requireAdminSession();
+      requireAdminSession(`sincronizar instantáneas de ${kind}`);
       const result = await getServiceRuntime().publication.synchronize(kind, context.signal);
       context.markCommitted();
       return result;
@@ -1491,7 +1642,7 @@ const publishSnapshot =
   (kind: "data" | "users"): OperationHandler =>
   async (context) => {
     try {
-      const { session } = requireAdminSession();
+      const { session } = requireAdminSession(`publicar instantáneas de ${kind}`);
       if (!session.canPublish) {
         throw new PublicOperationError(
           "PUBLISHER_FORBIDDEN",
@@ -1509,7 +1660,8 @@ const publishSnapshot =
 
 const synchronizationStatus: OperationHandler = async () => {
   try {
-    return { states: await getServiceRuntime().publication.status() };
+    const { runtime } = requireSession();
+    return { states: await runtime.publication.status() };
   } catch (error) {
     return asPublicPublicationError(error);
   }
@@ -1518,7 +1670,8 @@ const synchronizationStatus: OperationHandler = async () => {
 const synchronizationHistory: OperationHandler = async (_context, payload) => {
   const input = synchronizationHistoryInputSchema.parse(payload);
   try {
-    const value = await getServiceRuntime().publication.history(input.limit + 1, input.offset);
+    const { runtime } = requireAdminSession("consultar el historial de sincronización");
+    const value = await runtime.publication.history(input.limit + 1, input.offset);
     if (!Array.isArray(value)) {
       throw new PublicOperationError("SYNC_HISTORY_INVALID", "El historial no está disponible.");
     }
@@ -1539,6 +1692,7 @@ const publisherCredentialStatus: OperationHandler = async () => {
 const publisherCredentialImport: OperationHandler = async (context, payload) => {
   const input = publisherCredentialImportInputSchema.parse(payload);
   try {
+    const { runtime } = requireAdminSession("importar credenciales de publicador");
     const options: OpenDialogOptions = {
       title: "Importar credencial de publicación",
       properties: ["openFile"],
@@ -1556,7 +1710,6 @@ const publisherCredentialImport: OperationHandler = async (context, payload) => 
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_PUBLISHER_CREDENTIAL_BYTES) {
       throw new PublicationError("CREDENTIAL_INVALID", "El archivo de credencial no es válido.");
     }
-    const runtime = getServiceRuntime();
     const imported = await runtime.publication.importCredential(
       await fs.promises.readFile(selectedPath),
       input.password,
@@ -1590,6 +1743,7 @@ function withRequiredExtension(defaultName: string, extension: string): string {
 
 const selectDirectory: OperationHandler = async (context, payload) => {
   const input = selectDirectoryInputSchema.parse(payload);
+  requireSession();
   const options: OpenDialogOptions = {
     title: "Seleccionar carpeta",
     properties: ["openDirectory", "createDirectory"],
@@ -1611,7 +1765,7 @@ const MAX_EXCEL_IMPORT_BYTES = 64 * 1024 * 1024;
 
 const selectOpenFile: OperationHandler = async (context, payload) => {
   const input = selectOpenFileInputSchema.parse(payload);
-  requireAdminSession();
+  requireAdminSession("seleccionar archivos para importar");
   const options: OpenDialogOptions = {
     title: "Seleccionar libro Excel de Ley del Lobby",
     properties: ["openFile"],
@@ -1666,7 +1820,7 @@ function asDataImportError(error: unknown): never {
     ...(errorCode ? { errno: errorCode } : {}),
   });
 
-  if (error instanceof PublicationError) {
+  if (error instanceof PublicationError || error instanceof IdentityError) {
     throw new PublicOperationError(error.code, error.message, error.retryable);
   }
 
@@ -1730,7 +1884,7 @@ function asDataImportError(error: unknown): never {
 
 const dataImport: OperationHandler = async (context, payload) => {
   const input = dataImportInputSchema.parse(payload);
-  const { runtime, session } = requireAdminSession();
+  const { runtime, session } = requireAdminSession("importar planillas de datos");
   const excelPath = fileGrantRegistry.claim(context.ownerId, input.grantId, "excel-import");
   if (!excelPath) {
     throw new PublicOperationError(
@@ -1773,11 +1927,19 @@ const dataImport: OperationHandler = async (context, payload) => {
             publishError instanceof Error ? publishError.message : String(publishError);
           appendPersistentLog("error", "DATA_IMPORT_PUBLISH_FAILED", publishMessage);
           const safeReason =
-            publishError instanceof PublicOperationError || publishError instanceof PublicationError
+            publishError instanceof PublicOperationError ||
+            publishError instanceof PublicationError ||
+            publishError instanceof IdentityError
               ? publishError.message
               : "No fue posible subir el snapshot a SharePoint.";
+          const errorCode =
+            publishError instanceof IdentityError &&
+            (publishError.code === "AUTH_REAUTH_REQUIRED" ||
+              publishError.code === "AUTH_SESSION_EXPIRED")
+              ? publishError.code
+              : "PUBLICATION_FAILED";
           throw new PublicOperationError(
-            "PUBLICATION_FAILED",
+            errorCode,
             `El libro Excel se importó en tu base local, pero falló la publicación automática en SharePoint: ${safeReason}`,
             true,
           );
@@ -1797,6 +1959,11 @@ const dataImport: OperationHandler = async (context, payload) => {
 
 const selectSaveTarget: OperationHandler = async (context, payload) => {
   const input = selectSaveTargetInputSchema.parse(payload);
+  if (input.purpose === "database-backup") {
+    requireAdminSession("respaldar la base de datos local");
+  } else {
+    requireSession();
+  }
   const configuration = saveTargetConfiguration[input.purpose];
   const options: SaveDialogOptions = {
     title: "Seleccionar destino",
@@ -1827,7 +1994,7 @@ const selectSaveTarget: OperationHandler = async (context, payload) => {
 
 const backupDatabase: OperationHandler = async (context, payload) => {
   const input = databaseBackupInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("respaldar la base de datos local");
   const targetPath = fileGrantRegistry.claim(context.ownerId, input.grantId, "database-backup");
   if (!targetPath) {
     throw new PublicOperationError(
@@ -1889,6 +2056,30 @@ const revealArtifact: OperationHandler = (context, payload) => {
   }
   context.markCommitted();
   shell.showItemInFolder(nativePath);
+  return operationReceiptSchema.parse({ operationId: context.requestId, committed: true });
+};
+
+const openExternalLink: OperationHandler = async (context, payload) => {
+  const input = externalPlatformLinkInputSchema.parse(payload);
+  const runtime = getServiceRuntime();
+  const session = runtime.identity.session.getSession();
+  if (!session) {
+    throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
+  }
+  const targetUrl =
+    input.kind === "solicitud"
+      ? `https://www.leylobby.gob.cl/admin/solicitudes/${input.recordId}`
+      : `https://www.leylobby.gob.cl/admin/audiencias/${input.recordId}/edit`;
+  try {
+    await shell.openExternal(targetUrl);
+  } catch {
+    throw new PublicOperationError(
+      "EXTERNAL_LINK_FAILED",
+      "No fue posible abrir el enlace en el navegador del sistema.",
+      true,
+    );
+  }
+  context.markCommitted();
   return operationReceiptSchema.parse({ operationId: context.requestId, committed: true });
 };
 
@@ -2032,7 +2223,7 @@ const generatePdf: OperationHandler = async (context, payload) => {
 
 const openEmailDraft: OperationHandler = async (context, payload) => {
   const input = emailDraftOpenInputSchema.parse(payload);
-  const { runtime } = requireAdminSession();
+  const { runtime } = requireAdminSession("preparar borradores de correo");
   const cleanTo = input.to.replace(/[\r\n\t]/g, " ").trim();
   const cleanSubject = input.subject.replace(/[\r\n\t]/g, " ").trim();
   const safeTicket = input.ticketCode.replace(/[^A-Za-z0-9-_]/g, "") || "AST";
@@ -2100,13 +2291,38 @@ const openEmailDraft: OperationHandler = async (context, payload) => {
 
 const telemetryLog: OperationHandler = (context, payload) => {
   const input = telemetryLogInputSchema.parse(payload);
-  appendPersistentLog(
-    input.severity,
-    input.code,
-    input.message,
-    input.details,
-    `renderer:${context.ownerId}`,
-  );
+  const now = Date.now();
+  if (telemetryRateByOwner.size > 64) {
+    for (const [owner, bucket] of telemetryRateByOwner.entries()) {
+      if (now - bucket.windowStart >= TELEMETRY_WINDOW_MS) {
+        telemetryRateByOwner.delete(owner);
+      }
+    }
+  }
+  let bucket = telemetryRateByOwner.get(context.ownerId);
+  if (!bucket || now - bucket.windowStart >= TELEMETRY_WINDOW_MS) {
+    bucket = { windowStart: now, count: 0, throttledReported: false };
+    telemetryRateByOwner.set(context.ownerId, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count <= TELEMETRY_MAX_EVENTS_PER_WINDOW) {
+    appendPersistentLog(
+      input.severity,
+      input.code,
+      input.message,
+      input.details,
+      `renderer:${context.ownerId}`,
+    );
+  } else if (!bucket.throttledReported) {
+    bucket.throttledReported = true;
+    appendPersistentLog(
+      "warning",
+      "TELEMETRY_THROTTLED",
+      "Se limitó el registro por ráfaga excesiva de telemetría.",
+      undefined,
+      `renderer:${context.ownerId}`,
+    );
+  }
   context.markCommitted();
   return operationReceiptSchema.parse({ operationId: context.requestId, committed: true });
 };
@@ -2117,15 +2333,15 @@ const alertsList: OperationHandler = async () => {
   if (!session) {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
+  const userScope = `${session.email.trim().toLowerCase()}::${session.representation?.rut ?? "global"}`;
   try {
-    return alertsListResultSchema.parse(
-      await runtime.persistence.request({
-        operation: "alerts-list",
-        rootDirectory: runtime.persistenceRoot,
-        today: localDate(),
-        targetRut: session.representation?.rut ?? null,
-      }),
-    );
+    return await runtime.persistence.request({
+      operation: "alerts-list",
+      rootDirectory: runtime.persistenceRoot,
+      today: localDate(),
+      targetRut: session.representation?.rut ?? null,
+      userScope,
+    });
   } catch {
     throw new PublicOperationError(
       "ALERTS_UNAVAILABLE",
@@ -2142,12 +2358,15 @@ const alertsManage: OperationHandler = async (context, payload) => {
   if (!session) {
     throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
   }
+  const userScope = `${session.email.trim().toLowerCase()}::${session.representation?.rut ?? "global"}`;
   try {
     await runtime.persistence.request({
       operation: "alerts-manage",
       rootDirectory: runtime.persistenceRoot,
       items: input.items,
       targetRut: session.representation?.rut ?? null,
+      userScope,
+      today: localDate(),
     });
     context.markCommitted();
     return operationReceiptSchema.parse({ operationId: context.requestId, committed: true });
@@ -2214,18 +2433,7 @@ const reportSequenceConsume: OperationHandler = async (context, payload) => {
 
 const reportSequenceSet: OperationHandler = async (context, payload) => {
   const input = reportSequenceSetInputSchema.parse(payload);
-  const runtime = getServiceRuntime();
-  const session = runtime.identity.session.getSession();
-  if (!session) {
-    throw new PublicOperationError("AUTH_SESSION_EXPIRED", "Debes volver a iniciar sesión.", true);
-  }
-  if (session.role !== "Administrador") {
-    throw new PublicOperationError(
-      "AUTH_FORBIDDEN",
-      "Se requiere rol de Administrador para configurar el correlativo de reportes RAP.",
-      false,
-    );
-  }
+  const { runtime } = requireAdminSession("configurar el correlativo de reportes RAP");
   try {
     const raw = (await runtime.persistence.request({
       operation: "reports-sequence-set",
@@ -2286,6 +2494,7 @@ export const platformHandlers: Readonly<Partial<Record<OperationId, OperationHan
   "desktop.openFile.select": selectOpenFile,
   "desktop.emailDraft.open": openEmailDraft,
   "desktop.excel.generate": generateExcel,
+  "desktop.externalLink.open": openExternalLink,
   "desktop.fileGrant.release": releaseFileGrant,
   "desktop.pdf.generate": generatePdf,
   "desktop.saveTarget.select": selectSaveTarget,

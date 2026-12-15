@@ -24,6 +24,8 @@ export interface ServiceRuntime {
 }
 
 let runtime: ServiceRuntime | null = null;
+let initPromise: Promise<ServiceRuntime> | null = null;
+let shutdownPromise: Promise<void> | null = null;
 
 /**
  * Inicializa de forma idempotente persistencia, recuperación de generaciones, identidad y publicación.
@@ -32,38 +34,55 @@ let runtime: ServiceRuntime | null = null;
  */
 export async function initializeServices(): Promise<ServiceRuntime> {
   if (runtime) return runtime;
-  const persistence = new PersistenceUtilityClient();
-  await persistence.start();
-  const persistenceRoot = path.join(app.getPath("userData"), "persistence");
-  // Ejecuta recuperación de posibles transacciones incompletas antes de habilitar identidad y consultas.
-  await persistence.request({ operation: "recover", rootDirectory: persistenceRoot });
-  const security = createDefaultPublisherSecurity();
-  const identity = createIdentityRuntime(persistence, persistenceRoot, {
-    publicationAuthorizer: {
-      canPublish: async (account, authorization) => {
-        if (authorization.role !== "Administrador") return false;
-        const status = await security.vault.status(account.email, "users");
-        return status.credentialReady;
-      },
-    },
-    bootstrapDirectory: (fetchClient) =>
-      bootstrapInitialSnapshots(
-        fetchClient,
-        security.trust,
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    const persistence = new PersistenceUtilityClient();
+    await persistence.start();
+    try {
+      const persistenceRoot = path.join(app.getPath("userData"), "persistence");
+      // Ejecuta recuperación de posibles transacciones incompletas antes de habilitar identidad y consultas.
+      await persistence.request({ operation: "recover", rootDirectory: persistenceRoot });
+      const security = createDefaultPublisherSecurity();
+      const identity = createIdentityRuntime(persistence, persistenceRoot, {
+        publicationAuthorizer: {
+          canPublish: async (account, authorization) => {
+            if (authorization.role !== "Administrador") return false;
+            const status = await security.vault.status(account.email, "users");
+            return status.credentialReady;
+          },
+        },
+        bootstrapDirectory: (fetchClient, signal) =>
+          bootstrapInitialSnapshots(
+            fetchClient,
+            security.trust,
+            persistence,
+            persistenceRoot,
+            signal,
+          ),
+      });
+      const publication = createPublicationRuntime(
+        identity,
         persistence,
         persistenceRoot,
-        new AbortController().signal,
-      ),
+        security,
+      );
+      const initialized = Object.freeze({
+        initialized: true as const,
+        persistence,
+        persistenceRoot,
+        identity,
+        publication,
+      });
+      runtime = initialized;
+      return initialized;
+    } catch (error) {
+      persistence.stop();
+      throw error;
+    }
+  })().finally(() => {
+    initPromise = null;
   });
-  const publication = createPublicationRuntime(identity, persistence, persistenceRoot, security);
-  runtime = Object.freeze({
-    initialized: true,
-    persistence,
-    persistenceRoot,
-    identity,
-    publication,
-  });
-  return runtime;
+  return initPromise;
 }
 
 /**
@@ -80,8 +99,26 @@ export function getServiceRuntime(): ServiceRuntime {
 /**
  * Cierra la sesión activa, detiene el `utilityProcess` de persistencia y limpia el singleton de servicios.
  */
-export function shutdownServices(): void {
-  void runtime?.identity.session.logout();
-  runtime?.persistence.stop();
-  runtime = null;
+export async function shutdownServices(): Promise<void> {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    const current = runtime;
+    runtime = null;
+    initPromise = null;
+    if (!current) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const logoutTask = current.identity.session.logout().catch(() => undefined);
+      const timeoutTask = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 3_000);
+      });
+      await Promise.race([logoutTask, timeoutTask]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      current.persistence.stop();
+    }
+  })().finally(() => {
+    shutdownPromise = null;
+  });
+  return shutdownPromise;
 }

@@ -28,6 +28,7 @@ import {
   emailDraftOpenInputSchema,
   emailDraftOpenResultSchema,
   excelGenerateInputSchema,
+  externalPlatformLinkInputSchema,
   generatedArtifactResultSchema,
   helpdeskCategoryCreateInputSchema,
   helpdeskCategoryMutationResultSchema,
@@ -124,6 +125,7 @@ import {
   type EmailDraftOpenInput,
   type EmailDraftOpenResult,
   type ExcelGenerateInput,
+  type ExternalPlatformLinkInput,
   type GeneratedArtifactResult,
   type HelpdeskCategoryCreateInput,
   type HelpdeskCategoryMutationResult,
@@ -192,6 +194,20 @@ import {
 } from "@lobbycontrol/contracts";
 import { contextBridge, ipcRenderer } from "electron";
 
+function parseResultEnvelope<TOutput>(raw: unknown): ResultEnvelope<TOutput> {
+  if (typeof raw !== "object" || raw === null || !("ok" in raw)) {
+    throw new Error("Respuesta IPC inválida.");
+  }
+  const candidate = raw as { readonly ok: unknown; readonly error?: unknown };
+  if (candidate.ok === true && "data" in raw && "correlationId" in raw) {
+    return raw as ResultEnvelope<TOutput>;
+  }
+  if (candidate.ok === false && typeof candidate.error === "object" && candidate.error !== null) {
+    return raw as ResultEnvelope<TOutput>;
+  }
+  throw new Error("Respuesta IPC inválida.");
+}
+
 /** Metadatos de plataforma y versiones de runtime expuestos al renderer mediante `window.desktopShell`. */
 export interface DesktopShellInfo {
   /** Identificador del sistema operativo subyacente. */
@@ -215,11 +231,11 @@ interface RuntimeSchema<T> {
   parse(value: unknown): T;
 }
 
-// Valida entrada y salida con esquemas Zod en ambos extremos del puente para impedir mensajes malformados.
+// Valida la envolvente de entrada antes de cruzar a main y verifica la estructura de respuesta IPC.
 async function invokeOperation<TInput, TOutput>(
   operationId: OperationId,
   requestSchema: RuntimeSchema<RequestEnvelope<TInput>>,
-  resultSchema: RuntimeSchema<ResultEnvelope<TOutput>>,
+  _resultSchema: RuntimeSchema<ResultEnvelope<TOutput>>,
   payload: TInput,
   explicitRequestId?: string,
 ): Promise<ResultEnvelope<TOutput>> {
@@ -229,7 +245,7 @@ async function invokeOperation<TInput, TOutput>(
     payload,
   });
   const result: unknown = await ipcRenderer.invoke(ipcInvokeChannel, { operationId, request });
-  return resultSchema.parse(result);
+  return parseResultEnvelope<TOutput>(result);
 }
 
 /** Superficie IPC completa expuesta al renderer en `window.lobbyControl` con validación de entrada y salida. */
@@ -277,6 +293,7 @@ export interface LobbyControlApi {
       requestId?: string,
     ): Promise<ResultEnvelope<GeneratedArtifactResult>>;
     openEmailDraft(input: EmailDraftOpenInput): Promise<ResultEnvelope<EmailDraftOpenResult>>;
+    openExternalLink(input: ExternalPlatformLinkInput): Promise<ResultEnvelope<OperationReceipt>>;
     releaseFileGrant(grantId: string): Promise<ResultEnvelope<ReleaseFileGrantOutput>>;
     revealArtifact(artifactId: string): Promise<ResultEnvelope<OperationReceipt>>;
     selectDirectory(input: SelectDirectoryInput): Promise<ResultEnvelope<SelectDirectoryOutput>>;
@@ -424,6 +441,7 @@ const pdfGenerateRequestSchema = requestEnvelopeSchema(pdfGenerateInputSchema);
 const generatedArtifactResultEnvelopeSchema = resultEnvelopeSchema(generatedArtifactResultSchema);
 const emailDraftOpenRequestSchema = requestEnvelopeSchema(emailDraftOpenInputSchema);
 const emailDraftOpenResultEnvelopeSchema = resultEnvelopeSchema(emailDraftOpenResultSchema);
+const externalLinkOpenRequestSchema = requestEnvelopeSchema(externalPlatformLinkInputSchema);
 const releaseGrantRequestSchema = requestEnvelopeSchema(fileGrantReferenceSchema);
 const releaseGrantResultSchema = resultEnvelopeSchema(releaseFileGrantOutputSchema);
 const revealArtifactRequestSchema = requestEnvelopeSchema(artifactReferenceSchema);
@@ -512,75 +530,67 @@ const viajeListResultSchema = resultEnvelopeSchema(viajeListPageSchema);
 const lobbyControl: LobbyControlApi = Object.freeze({
   admin: Object.freeze({
     read: (input: AdminReadInput) => {
-      const payload = adminReadInputSchema.parse(input);
       return invokeOperation(
         "admin.read",
         adminReadRequestSchema,
         adminReadResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     createAudit: (input: AdminAuditCreateInput) => {
-      const payload = adminAuditCreateInputSchema.parse(input);
       return invokeOperation(
         "audit.create",
         adminAuditCreateRequestSchema,
         adminAuditMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     updateAudit: (input: AdminAuditUpdateInput) => {
-      const payload = adminAuditUpdateInputSchema.parse(input);
       return invokeOperation(
         "audit.update",
         adminAuditUpdateRequestSchema,
         adminAuditMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     deleteAudit: (input: AdminAuditDeleteInput) => {
-      const payload = adminAuditDeleteInputSchema.parse(input);
       return invokeOperation(
         "audit.delete",
         adminAuditDeleteRequestSchema,
         mutationReceiptResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     createUser: (input: AdminUserCreateInput) => {
-      const payload = adminUserCreateInputSchema.parse(input);
       return invokeOperation(
         "users.create",
         adminUserCreateRequestSchema,
         adminUserMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     updateUser: (input: AdminUserUpdateInput) => {
-      const payload = adminUserUpdateInputSchema.parse(input);
       return invokeOperation(
         "users.update",
         adminUserUpdateRequestSchema,
         adminUserMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     deleteUser: (input: AdminUserDeleteInput) => {
-      const payload = adminUserDeleteInputSchema.parse(input);
       return invokeOperation(
         "users.delete",
         adminUserDeleteRequestSchema,
         mutationReceiptResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     importData: (input: DataImportInput, requestId?: string) => {
-      const payload = dataImportInputSchema.parse(input);
       return invokeOperation(
         "data.import",
         dataImportRequestSchema,
         dataImportResultEnvelopeSchema,
-        payload,
+        input,
         requestId,
       );
     },
@@ -589,12 +599,11 @@ const lobbyControl: LobbyControlApi = Object.freeze({
     list: () =>
       invokeOperation("alerts.list", emptyRequestSchema, alertsListResultEnvelopeSchema, {}),
     manage: (input: AlertsManageInput) => {
-      const payload = alertsManageInputSchema.parse(input);
       return invokeOperation(
         "alerts.manage",
         alertsManageRequestSchema,
         receiptResultSchema,
-        payload,
+        input,
       );
     },
   }),
@@ -618,23 +627,21 @@ const lobbyControl: LobbyControlApi = Object.freeze({
         {},
       ),
     switchRepresentation: (input: RepresentationSwitch) => {
-      const payload = representationSwitchSchema.parse(input);
       return invokeOperation(
         "auth.representation.switch",
         representationRequestSchema,
         sessionResultSchema,
-        payload,
+        input,
       );
     },
   }),
   calendar: Object.freeze({
     list: (input: CalendarEventsInput) => {
-      const payload = calendarEventsInputSchema.parse(input);
       return invokeOperation(
         "calendar.events.list",
         calendarEventsRequestSchema,
         calendarEventsResultSchema,
-        payload,
+        input,
       );
     },
   }),
@@ -647,12 +654,11 @@ const lobbyControl: LobbyControlApi = Object.freeze({
         {},
       ),
     analytics: (input: DashboardAnalyticsInput) => {
-      const payload = dashboardAnalyticsInputSchema.parse(input);
       return invokeOperation(
         "dashboard.analytics.get",
         dashboardAnalyticsRequestSchema,
         dashboardAnalyticsResultSchema,
-        payload,
+        input,
       );
     },
     catalog: () =>
@@ -665,199 +671,186 @@ const lobbyControl: LobbyControlApi = Object.freeze({
   }),
   donativos: Object.freeze({
     list: (input: DonativoListInput) => {
-      const payload = donativoListInputSchema.parse(input);
       return invokeOperation(
         "donativos.list",
         donativoListRequestSchema,
         donativoListResultSchema,
-        payload,
+        input,
       );
     },
   }),
   helpdesk: Object.freeze({
     read: (input: HelpdeskReadInput) => {
-      const payload = helpdeskReadInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.read",
         helpdeskReadRequestSchema,
         helpdeskReadResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     createEntry: (input: HelpdeskEntryCreateInput) => {
-      const payload = helpdeskEntryCreateInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.entries.create",
         helpdeskEntryCreateRequestSchema,
         helpdeskEntryMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     updateEntry: (input: HelpdeskEntryUpdateInput) => {
-      const payload = helpdeskEntryUpdateInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.entries.update",
         helpdeskEntryUpdateRequestSchema,
         helpdeskEntryMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     deleteEntry: (input: HelpdeskEntityDeleteInput) => {
-      const payload = helpdeskEntityDeleteInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.entries.delete",
         helpdeskEntityDeleteRequestSchema,
         mutationReceiptResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     createContact: (input: HelpdeskContactCreateInput) => {
-      const payload = helpdeskContactCreateInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.contacts.create",
         helpdeskContactCreateRequestSchema,
         helpdeskContactMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     updateContact: (input: HelpdeskContactUpdateInput) => {
-      const payload = helpdeskContactUpdateInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.contacts.update",
         helpdeskContactUpdateRequestSchema,
         helpdeskContactMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     deleteContact: (input: HelpdeskEntityDeleteInput) => {
-      const payload = helpdeskEntityDeleteInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.contacts.delete",
         helpdeskEntityDeleteRequestSchema,
         mutationReceiptResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     mergeContacts: (input: HelpdeskContactMergeInput) => {
-      const payload = helpdeskContactMergeInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.contacts.merge",
         helpdeskContactMergeRequestSchema,
         helpdeskContactMergeResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     createCategory: (input: HelpdeskCategoryCreateInput) => {
-      const payload = helpdeskCategoryCreateInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.categories.create",
         helpdeskCategoryCreateRequestSchema,
         helpdeskCategoryMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     updateCategory: (input: HelpdeskCategoryUpdateInput) => {
-      const payload = helpdeskCategoryUpdateInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.categories.update",
         helpdeskCategoryUpdateRequestSchema,
         helpdeskCategoryMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     deleteCategory: (input: HelpdeskEntityDeleteInput) => {
-      const payload = helpdeskEntityDeleteInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.categories.delete",
         helpdeskEntityDeleteRequestSchema,
         mutationReceiptResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     reorderCategories: (input: HelpdeskReorderInput) => {
-      const payload = helpdeskReorderInputSchema.parse(input);
       return invokeOperation(
         "helpdesk.categories.reorder",
         helpdeskReorderRequestSchema,
         mutationReceiptResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     createDepartment: (input: HelpdeskDepartmentCreateInput) => {
-      const payload = helpdeskDepartmentCreateInputSchema.parse(input);
       return invokeOperation(
         "departments.create",
         helpdeskDepartmentCreateRequestSchema,
         helpdeskDepartmentMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     updateDepartment: (input: HelpdeskDepartmentUpdateInput) => {
-      const payload = helpdeskDepartmentUpdateInputSchema.parse(input);
       return invokeOperation(
         "departments.update",
         helpdeskDepartmentUpdateRequestSchema,
         helpdeskDepartmentMutationResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     deleteDepartment: (input: HelpdeskEntityDeleteInput) => {
-      const payload = helpdeskEntityDeleteInputSchema.parse(input);
       return invokeOperation(
         "departments.delete",
         helpdeskEntityDeleteRequestSchema,
         mutationReceiptResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     reorderDepartments: (input: HelpdeskReorderInput) => {
-      const payload = helpdeskReorderInputSchema.parse(input);
       return invokeOperation(
         "departments.reorder",
         helpdeskReorderRequestSchema,
         mutationReceiptResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
   }),
   desktop: Object.freeze({
     generateExcel: (input: ExcelGenerateInput, requestId?: string) => {
-      const payload = excelGenerateInputSchema.parse(input);
       return invokeOperation(
         "desktop.excel.generate",
         excelGenerateRequestSchema,
         generatedArtifactResultEnvelopeSchema,
-        payload,
+        input,
         requestId,
       );
     },
     generatePdf: (input: PdfGenerateInput, requestId?: string) => {
-      const payload = pdfGenerateInputSchema.parse(input);
       return invokeOperation(
         "desktop.pdf.generate",
         pdfGenerateRequestSchema,
         generatedArtifactResultEnvelopeSchema,
-        payload,
+        input,
         requestId,
       );
     },
     backupDatabase: (input: DatabaseBackupInput, requestId?: string) => {
-      const payload = databaseBackupInputSchema.parse(input);
       return invokeOperation(
         "desktop.database.backup",
         databaseBackupRequestSchema,
         generatedArtifactResultEnvelopeSchema,
-        payload,
+        input,
         requestId,
       );
     },
     openEmailDraft: (input: EmailDraftOpenInput) => {
-      const payload = emailDraftOpenInputSchema.parse(input);
       return invokeOperation(
         "desktop.emailDraft.open",
         emailDraftOpenRequestSchema,
         emailDraftOpenResultEnvelopeSchema,
-        payload,
+        input,
+      );
+    },
+    openExternalLink: (input: ExternalPlatformLinkInput) => {
+      return invokeOperation(
+        "desktop.externalLink.open",
+        externalLinkOpenRequestSchema,
+        receiptResultSchema,
+        input,
       );
     },
     releaseFileGrant: (grantId: string) => {
@@ -879,30 +872,27 @@ const lobbyControl: LobbyControlApi = Object.freeze({
       );
     },
     selectDirectory: (input: SelectDirectoryInput) => {
-      const payload = selectDirectoryInputSchema.parse(input);
       return invokeOperation(
         "desktop.directory.select",
         directoryRequestSchema,
         directoryResultSchema,
-        payload,
+        input,
       );
     },
     selectOpenFile: (input: SelectOpenFileInput) => {
-      const payload = selectOpenFileInputSchema.parse(input);
       return invokeOperation(
         "desktop.openFile.select",
         openFileRequestSchema,
         openFileResultSchema,
-        payload,
+        input,
       );
     },
     selectSaveTarget: (input: SelectSaveTargetInput) => {
-      const payload = selectSaveTargetInputSchema.parse(input);
       return invokeOperation(
         "desktop.saveTarget.select",
         saveTargetRequestSchema,
         saveTargetResultSchema,
-        payload,
+        input,
       );
     },
   }),
@@ -914,30 +904,27 @@ const lobbyControl: LobbyControlApi = Object.freeze({
   }),
   sujetosPasivos: Object.freeze({
     list: (input: SujetoPasivoListInput) => {
-      const payload = sujetoPasivoListInputSchema.parse(input);
       return invokeOperation(
         "sujetosPasivos.list",
         sujetoPasivoListRequestSchema,
         sujetoPasivoListResultSchema,
-        payload,
+        input,
       );
     },
     listIncorporaciones: (input: SujetoPasivoIncorporacionListInput) => {
-      const payload = sujetoPasivoIncorporacionListInputSchema.parse(input);
       return invokeOperation(
         "sujetosPasivos.incorporacionesList",
         sujetoPasivoIncorporacionListRequestSchema,
         sujetoPasivoIncorporacionListResultSchema,
-        payload,
+        input,
       );
     },
     search: (input: SujetoPasivoSearchInput) => {
-      const payload = sujetoPasivoSearchInputSchema.parse(input);
       return invokeOperation(
         "sujetosPasivos.search",
         sujetoPasivoSearchRequestSchema,
         sujetoPasivoSearchResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
   }),
@@ -973,23 +960,21 @@ const lobbyControl: LobbyControlApi = Object.freeze({
     status: () =>
       invokeOperation("sync.status.get", emptyRequestSchema, synchronizationStatusResultSchema, {}),
     history: (input: SynchronizationHistoryInput) => {
-      const payload = synchronizationHistoryInputSchema.parse(input);
       return invokeOperation(
         "sync.history.list",
         synchronizationHistoryRequestSchema,
         synchronizationHistoryResultSchema,
-        payload,
+        input,
       );
     },
   }),
   publicadas: Object.freeze({
     list: (input: PublicadaListInput) => {
-      const payload = publicadaListInputSchema.parse(input);
       return invokeOperation(
         "publicadas.list",
         publicadaListRequestSchema,
         publicadaListResultSchema,
-        payload,
+        input,
       );
     },
   }),
@@ -1002,12 +987,11 @@ const lobbyControl: LobbyControlApi = Object.freeze({
         {},
       ),
     importCredential: (input: PublisherCredentialImportInput) => {
-      const payload = publisherCredentialImportInputSchema.parse(input);
       return invokeOperation(
         "publisher.credential.import",
         credentialImportRequestSchema,
         credentialImportResultSchema,
-        payload,
+        input,
       );
     },
   }),
@@ -1020,59 +1004,48 @@ const lobbyControl: LobbyControlApi = Object.freeze({
         {},
       ),
     consumeSequence: (input: ReportSequenceConsumeInput) => {
-      const payload = reportSequenceConsumeInputSchema.parse(input);
       return invokeOperation(
         "reports.sequence.consume",
         reportSequenceConsumeRequestSchema,
         reportSequenceConsumeResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
     setSequence: (input: ReportSequenceSetInput) => {
-      const payload = reportSequenceSetInputSchema.parse(input);
       return invokeOperation(
         "reports.sequence.set",
         reportSequenceSetRequestSchema,
         reportSequenceSetResultEnvelopeSchema,
-        payload,
+        input,
       );
     },
   }),
   solicitudes: Object.freeze({
     list: (input: SolicitudListInput) => {
-      const payload = solicitudListInputSchema.parse(input);
       return invokeOperation(
         "solicitudes.list",
         solicitudListRequestSchema,
         solicitudListResultSchema,
-        payload,
+        input,
       );
     },
     tabCounts: (input: SolicitudTabCountsInput) => {
-      const payload = solicitudTabCountsInputSchema.parse(input);
       return invokeOperation(
         "solicitudes.tabCounts",
         solicitudTabCountsRequestSchema,
         solicitudTabCountsResultSchema,
-        payload,
+        input,
       );
     },
   }),
   telemetry: Object.freeze({
     log: (input: TelemetryLogInput) => {
-      const payload = telemetryLogInputSchema.parse(input);
-      return invokeOperation(
-        "telemetry.log",
-        telemetryRequestSchema,
-        telemetryResultSchema,
-        payload,
-      );
+      return invokeOperation("telemetry.log", telemetryRequestSchema, telemetryResultSchema, input);
     },
   }),
   viajes: Object.freeze({
     list: (input: ViajeListInput) => {
-      const payload = viajeListInputSchema.parse(input);
-      return invokeOperation("viajes.list", viajeListRequestSchema, viajeListResultSchema, payload);
+      return invokeOperation("viajes.list", viajeListRequestSchema, viajeListResultSchema, input);
     },
   }),
 });

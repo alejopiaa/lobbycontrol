@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
 import type { AccountInfo } from "@azure/msal-node";
 import { BrowserWindow, session, type Session } from "electron";
 import {
@@ -20,7 +19,9 @@ const MICROSOFT_LOGIN_HOSTS = new Set([
   "account.activedirectory.windowsazure.com",
 ]);
 
-const SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
+const DEFAULT_REFRESH_INTERVAL_MS = 20 * 60 * 1000;
+const MIN_REFRESH_INTERVAL_MS = 6 * 60 * 1000;
+const SILENT_RENEWAL_TIMEOUT_MS = 15_000;
 const LOGIN_TIMEOUT_MS = 180_000;
 
 /** Configuración validada para el flujo SSO de Electron sobre SharePoint. */
@@ -34,18 +35,8 @@ export interface ElectronSsoConfiguration {
 }
 
 interface ActiveSsoState {
-  readonly cookieHeader: string;
   readonly email: string;
   readonly displayName: string;
-}
-
-interface PersistedSsoState {
-  readonly schemaVersion: 1;
-  readonly origin: string;
-  readonly email: string;
-  readonly displayName: string;
-  readonly cookieHeader: string;
-  readonly expiresAt: string;
 }
 
 function parseTrustedHttps(rawUrl: string, allowedHosts: ReadonlySet<string>): URL | null {
@@ -134,6 +125,7 @@ function lockDownSsoSession(ssoSession: Session): void {
   ssoSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   ssoSession.setDevicePermissionHandler(() => false);
   ssoSession.setUSBProtectedClassesHandler(() => []);
+  ssoSession.on("will-download", (event) => event.preventDefault());
 }
 
 async function assertSafeStorageAvailable(storage: SafeStoragePort): Promise<void> {
@@ -166,9 +158,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function hasReadableStream(
-  body: unknown,
-): body is { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }> } } {
+const MAX_HTTP_REQUEST_BODY_BYTES = 256 * 1024 * 1024;
+
+function hasReadableStream(body: unknown): body is {
+  getReader(): {
+    read(): Promise<{ done: boolean; value?: Uint8Array }>;
+    cancel?(reason?: unknown): Promise<void>;
+  };
+} {
   return typeof body === "object" && body !== null && "getReader" in body;
 }
 
@@ -181,6 +178,7 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
   private readonly ssoSession: Session;
   private state: ActiveSsoState | null = null;
   private cachedDigest: { value: string; expiresAt: number } | null = null;
+  private pendingRenewal: Promise<ActiveSsoState> | null = null;
 
   /**
    * Inicializa la partición aislada y bloquea permisos de dispositivo/navegador en esa sesión.
@@ -199,16 +197,24 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
   }
 
   /**
-   * Obtiene el encabezado `Cookie` de la sesión activa en memoria.
+   * Verifica que exista una sesión activa en memoria y retorna sus metadatos básicos.
    *
-   * @returns Cadena serializada de cookies lista para solicitudes HTTPS.
+   * @returns Identidad activa en la partición aislada.
    * @throws {IdentityError} Si no hay una sesión activa cargada.
    */
-  public getActiveCookieHeader(): string {
+  public assertActiveSession(): ActiveSsoState {
     if (!this.state) {
       throw new IdentityError("AUTH_SESSION_EXPIRED", "No existe una sesión activa.");
     }
-    return this.state.cookieHeader;
+    return this.state;
+  }
+
+  /**
+   * Invalida la sesión activa y el digest cacheado en memoria sin destruir las cookies de la partición.
+   */
+  public invalidateSession(): void {
+    this.state = null;
+    this.cachedDigest = null;
   }
 
   /**
@@ -220,36 +226,285 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     return this.ssoSession.fetch.bind(this.ssoSession);
   }
 
+  private async computeSessionExpiresAt(): Promise<string> {
+    const cookies = await this.ssoSession.cookies.get({
+      url: this.configuration.sharePointSiteUrl,
+    });
+    const sessionCookie =
+      cookies.find((cookie) => cookie.name === "FedAuth" && Boolean(cookie.value)) ??
+      cookies.find((cookie) => cookie.name === "rtFa" && Boolean(cookie.value));
+    const now = Date.now();
+    const defaultExpiresAt = now + DEFAULT_REFRESH_INTERVAL_MS;
+    const minExpiresAt = now + MIN_REFRESH_INTERVAL_MS;
+    if (
+      sessionCookie &&
+      typeof sessionCookie.expirationDate === "number" &&
+      Number.isFinite(sessionCookie.expirationDate)
+    ) {
+      const cookieExpiresAt = Math.floor(sessionCookie.expirationDate * 1000);
+      return new Date(
+        Math.max(minExpiresAt, Math.min(cookieExpiresAt, defaultExpiresAt)),
+      ).toISOString();
+    }
+    return new Date(defaultExpiresAt).toISOString();
+  }
+
+  private awaitWithAbort<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) {
+      return Promise.reject(
+        new IdentityError("AUTH_CANCELLED", "Se canceló la operación de autenticación."),
+      );
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        reject(new IdentityError("AUTH_CANCELLED", "Se canceló la operación de autenticación."));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      task.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  private attachWindowNavigationGuards(
+    authWindow: BrowserWindow,
+    onFailure: (error: IdentityError) => void,
+  ): void {
+    authWindow.webContents.on("render-process-gone", (_event, details) => {
+      if (details.reason !== "clean-exit") {
+        onFailure(
+          new IdentityError(
+            "AUTH_PROVIDER_FAILED",
+            `La ventana de autenticación se cerró inesperadamente (${details.reason}).`,
+            true,
+          ),
+        );
+      }
+    });
+    authWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    authWindow.webContents.on("will-navigate", (event) => {
+      if (!parseTrustedHttps(event.url, this.configuration.allowedHosts)) {
+        event.preventDefault();
+        onFailure(
+          new IdentityError("AUTH_REDIRECT_INVALID", "Se bloqueó una navegación no autorizada."),
+        );
+      }
+    });
+    authWindow.webContents.on("will-redirect", (event) => {
+      if (!parseTrustedHttps(event.url, this.configuration.allowedHosts)) {
+        event.preventDefault();
+        onFailure(
+          new IdentityError("AUTH_REDIRECT_INVALID", "Se bloqueó una redirección no autorizada."),
+        );
+      }
+    });
+    authWindow.webContents.on("will-frame-navigate", (details) => {
+      if (
+        !details.isMainFrame &&
+        !parseTrustedHttps(details.url, this.configuration.allowedHosts)
+      ) {
+        details.preventDefault();
+      }
+    });
+    authWindow.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  }
+
+  /**
+   * Renueva de forma silenciosa y deduplicada las cookies SSO de SharePoint usando la partición aislada.
+   *
+   * @param signal - Señal de cancelación del llamador.
+   * @returns Estado de sesión actualizado tras completar la renovación silenciosa.
+   */
+  public async renewSessionSilently(signal: AbortSignal): Promise<ActiveSsoState> {
+    const current = this.assertActiveSession();
+    if (!this.pendingRenewal) {
+      this.pendingRenewal = this.executeSilentRenewal(current.email).finally(() => {
+        this.pendingRenewal = null;
+      });
+    }
+    return this.awaitWithAbort(this.pendingRenewal, signal);
+  }
+
+  private executeSilentRenewal(expectedEmail: string): Promise<ActiveSsoState> {
+    return new Promise<ActiveSsoState>((resolve, reject) => {
+      const renewalWindow = new BrowserWindow({
+        width: 680,
+        height: 780,
+        center: true,
+        show: false,
+        title: "LobbyControl — Renovando sesión",
+        autoHideMenuBar: true,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          // Compatibilidad con Kaspersky Endpoint Security sobre ejecutables sin firma Authenticode.
+          sandbox: false,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+          webviewTag: false,
+          partition: this.partitionName,
+        },
+      });
+
+      let settled = false;
+      let checking = false;
+      let pollTimer: NodeJS.Timeout | null = null;
+      let globalTimer: NodeJS.Timeout | null = null;
+      const renewalAbortController = new AbortController();
+
+      const cleanup = () => {
+        renewalAbortController.abort("silent-renewal-cleanup");
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        if (globalTimer) {
+          clearTimeout(globalTimer);
+          globalTimer = null;
+        }
+        if (!renewalWindow.isDestroyed()) {
+          renewalWindow.destroy();
+        }
+      };
+
+      const finishError = (error: IdentityError) => {
+        if (settled) return;
+        settled = true;
+        this.invalidateSession();
+        cleanup();
+        reject(error);
+      };
+
+      const tryVerify = async () => {
+        if (settled || checking) return;
+        const currentUrl = renewalWindow.isDestroyed() ? "" : renewalWindow.webContents.getURL();
+        if (!currentUrl.startsWith(this.configuration.sharePointOrigin)) return;
+        checking = true;
+        const verifyController = new AbortController();
+        const verifyTimer = setTimeout(() => verifyController.abort("verify-timeout"), 10_000);
+        const forwardAbort = () => verifyController.abort(renewalAbortController.signal.reason);
+        if (renewalAbortController.signal.aborted) {
+          forwardAbort();
+        } else {
+          renewalAbortController.signal.addEventListener("abort", forwardAbort, { once: true });
+        }
+        try {
+          const profile = await this.verifyCurrentUser(verifyController.signal);
+          if (settled || renewalAbortController.signal.aborted) return;
+          if (profile.email !== expectedEmail) {
+            finishError(
+              new IdentityError(
+                "AUTH_REAUTH_REQUIRED",
+                "La identidad remota cambió. Debes volver a iniciar sesión.",
+                true,
+              ),
+            );
+            return;
+          }
+          const nextState: ActiveSsoState = {
+            email: profile.email,
+            displayName: profile.displayName,
+          };
+          this.state = nextState;
+          this.cachedDigest = null;
+          settled = true;
+          cleanup();
+          resolve(nextState);
+        } catch {
+          // Espera a que termine la redirección silenciosa o venza el temporizador global.
+        } finally {
+          clearTimeout(verifyTimer);
+          renewalAbortController.signal.removeEventListener("abort", forwardAbort);
+          checking = false;
+        }
+      };
+
+      globalTimer = setTimeout(() => {
+        finishError(
+          new IdentityError(
+            "AUTH_REAUTH_REQUIRED",
+            "Tu sesión de Microsoft/SharePoint expiró. Debes volver a iniciar sesión.",
+            true,
+          ),
+        );
+      }, SILENT_RENEWAL_TIMEOUT_MS);
+
+      this.attachWindowNavigationGuards(renewalWindow, finishError);
+      renewalWindow.on("closed", () => {
+        finishError(
+          new IdentityError(
+            "AUTH_REAUTH_REQUIRED",
+            "Tu sesión de Microsoft/SharePoint expiró. Debes volver a iniciar sesión.",
+            true,
+          ),
+        );
+      });
+      renewalWindow.webContents.on("did-finish-load", () => {
+        void tryVerify();
+      });
+      pollTimer = setInterval(() => {
+        void tryVerify();
+      }, 500);
+
+      void renewalWindow.loadURL(this.configuration.sharePointSiteUrl).catch(() => {
+        finishError(
+          new IdentityError(
+            "AUTH_NETWORK_UNAVAILABLE",
+            "No fue posible renovar la sesión de Microsoft.",
+            true,
+          ),
+        );
+      });
+    });
+  }
+
   /**
    * Obtiene o reutiliza el `FormDigestValue` requerido por SharePoint para escrituras (`POST`/`MERGE`/`DELETE`).
    *
    * @param signal - Señal de cancelación asociada a la operación en curso.
+   * @param forceRefresh - Fuerza solicitar un nuevo token de confirmación ignorando la caché local.
    * @returns Token `X-RequestDigest` vigente.
    * @throws {IdentityError} Si las cookies expiraron o la respuesta remota es inválida.
    */
-  public async ensureRequestDigest(signal: AbortSignal): Promise<string> {
-    if (this.cachedDigest && Date.now() < this.cachedDigest.expiresAt) {
+  public async ensureRequestDigest(signal: AbortSignal, forceRefresh = false): Promise<string> {
+    if (!forceRefresh && this.cachedDigest && Date.now() < this.cachedDigest.expiresAt) {
       return this.cachedDigest.value;
     }
-    const response = await this.ssoSession.fetch(
-      `${this.configuration.sharePointSiteUrl}/_api/contextinfo`,
-      {
+    this.assertActiveSession();
+    const fetchContextInfo = () =>
+      this.ssoSession.fetch(`${this.configuration.sharePointSiteUrl}/_api/contextinfo`, {
         method: "POST",
         headers: {
-          Cookie: this.getActiveCookieHeader(),
           Accept: "application/json;odata=nometadata",
           "X-FORMS_BASED_AUTH_ACCEPTED": "f",
         },
+        credentials: "include",
         body: "",
         redirect: "error",
         cache: "no-store",
         signal,
-      },
-    );
+      });
+    let response = await fetchContextInfo();
+    if (response.status === 401) {
+      void response.body?.cancel().catch(() => undefined);
+      await this.renewSessionSilently(signal);
+      response = await fetchContextInfo();
+    }
     if (response.status === 401 || response.status === 403) {
-      this.state = null;
-      this.cachedDigest = null;
-      throw new IdentityError("AUTH_REAUTH_REQUIRED", "Debes volver a iniciar sesión.", true);
+      void response.body?.cancel().catch(() => undefined);
+      this.invalidateSession();
+      throw new IdentityError(
+        "AUTH_REAUTH_REQUIRED",
+        "Tu sesión de Microsoft/SharePoint expiró. Debes volver a iniciar sesión.",
+        true,
+      );
     }
     if (!response.ok) {
       throw new IdentityError(
@@ -278,7 +533,6 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
   }
 
   private async verifyCurrentUser(
-    cookieHeader: string,
     signal: AbortSignal,
   ): Promise<{ readonly email: string; readonly displayName: string }> {
     const response = await this.ssoSession.fetch(
@@ -286,10 +540,10 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
       {
         method: "GET",
         headers: {
-          Cookie: cookieHeader,
           Accept: "application/json;odata=nometadata",
           "X-FORMS_BASED_AUTH_ACCEPTED": "f",
         },
+        credentials: "include",
         redirect: "error",
         cache: "no-store",
         signal,
@@ -330,25 +584,6 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     return { email, displayName };
   }
 
-  private async saveEncryptedSession(state: ActiveSsoState, expiresAt: string): Promise<void> {
-    await assertSafeStorageAvailable(this.storage);
-    const payload: PersistedSsoState = {
-      schemaVersion: 1,
-      origin: this.configuration.sharePointOrigin,
-      email: state.email,
-      displayName: state.displayName,
-      cookieHeader: state.cookieHeader,
-      expiresAt,
-    };
-    const encrypted = await this.storage.encryptStringAsync(JSON.stringify(payload));
-    const directory = path.dirname(this.cacheFilePath);
-    await fs.promises.mkdir(directory, { recursive: true });
-    // Escritura en archivo temporal con flag exclusivo y rename atómico para evitar archivos truncados.
-    const tempPath = `${this.cacheFilePath}.${crypto.randomUUID()}.tmp`;
-    await fs.promises.writeFile(tempPath, encrypted, { flag: "wx" });
-    await fs.promises.rename(tempPath, this.cacheFilePath);
-  }
-
   private openInteractiveLogin(signal: AbortSignal): Promise<ActiveSsoState> {
     return new Promise<ActiveSsoState>((resolve, reject) => {
       if (signal.aborted) {
@@ -381,8 +616,10 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
       let checking = false;
       let pollTimer: NodeJS.Timeout | null = null;
       let globalTimer: NodeJS.Timeout | null = null;
+      const loginAbortController = new AbortController();
 
       const cleanup = () => {
+        loginAbortController.abort("login-cleanup");
         signal.removeEventListener("abort", onAbort);
         if (pollTimer) {
           clearInterval(pollTimer);
@@ -429,43 +666,7 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
       loginWindow.once("ready-to-show", () => {
         if (!settled && !loginWindow.isDestroyed()) loginWindow.show();
       });
-      loginWindow.webContents.on("render-process-gone", (_event, details) => {
-        if (details.reason !== "clean-exit") {
-          finishError(
-            new IdentityError(
-              "AUTH_PROVIDER_FAILED",
-              `La ventana de autenticación se cerró inesperadamente (${details.reason}).`,
-              true,
-            ),
-          );
-        }
-      });
-      loginWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      loginWindow.webContents.on("will-navigate", (event) => {
-        if (!parseTrustedHttps(event.url, this.configuration.allowedHosts)) {
-          event.preventDefault();
-          finishError(
-            new IdentityError("AUTH_REDIRECT_INVALID", "Se bloqueó una navegación no autorizada."),
-          );
-        }
-      });
-      loginWindow.webContents.on("will-redirect", (event) => {
-        if (!parseTrustedHttps(event.url, this.configuration.allowedHosts)) {
-          event.preventDefault();
-          finishError(
-            new IdentityError("AUTH_REDIRECT_INVALID", "Se bloqueó una redirección no autorizada."),
-          );
-        }
-      });
-      loginWindow.webContents.on("will-frame-navigate", (details) => {
-        if (
-          !details.isMainFrame &&
-          !parseTrustedHttps(details.url, this.configuration.allowedHosts)
-        ) {
-          details.preventDefault();
-        }
-      });
-      loginWindow.webContents.on("will-attach-webview", (event) => event.preventDefault());
+      this.attachWindowNavigationGuards(loginWindow, finishError);
       loginWindow.on("closed", () => {
         finishError(new IdentityError("AUTH_CANCELLED", "Ventana de inicio de sesión cerrada."));
       });
@@ -476,18 +677,30 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
         void (async () => {
           try {
             const cookies = await this.ssoSession.cookies.get({
-              url: this.configuration.sharePointOrigin,
+              url: this.configuration.sharePointSiteUrl,
             });
             const hasFedAuth = cookies.some((c) => c.name === "FedAuth" && Boolean(c.value));
             const hasRtFa = cookies.some((c) => c.name === "rtFa" && Boolean(c.value));
             if (!hasFedAuth || !hasRtFa) return;
-            const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-            const profile = await this.verifyCurrentUser(cookieHeader, AbortSignal.timeout(15_000));
-            finishSuccess({
-              cookieHeader,
-              email: profile.email,
-              displayName: profile.displayName,
-            });
+            const verifyController = new AbortController();
+            const verifyTimer = setTimeout(() => verifyController.abort("verify-timeout"), 15_000);
+            const forwardAbort = () => verifyController.abort(loginAbortController.signal.reason);
+            if (loginAbortController.signal.aborted) {
+              forwardAbort();
+            } else {
+              loginAbortController.signal.addEventListener("abort", forwardAbort, { once: true });
+            }
+            try {
+              const profile = await this.verifyCurrentUser(verifyController.signal);
+              if (settled || loginAbortController.signal.aborted) return;
+              finishSuccess({
+                email: profile.email,
+                displayName: profile.displayName,
+              });
+            } finally {
+              clearTimeout(verifyTimer);
+              loginAbortController.signal.removeEventListener("abort", forwardAbort);
+            }
           } catch {
             // Reintentar en el siguiente ciclo mientras termina la redirección SSO
           } finally {
@@ -516,22 +729,26 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
    */
   public async authenticate(signal: AbortSignal): Promise<AuthenticatedAccount> {
     await assertSafeStorageAvailable(this.storage);
-    const active = await this.openInteractiveLogin(signal);
-    if (signal.aborted) {
-      await this.clearCache();
-      throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
+    try {
+      const active = await this.openInteractiveLogin(signal);
+      if (signal.aborted) {
+        throw new IdentityError("AUTH_CANCELLED", "Se canceló la autenticación.");
+      }
+      this.state = active;
+      this.cachedDigest = null;
+      const expiresAt = await this.computeSessionExpiresAt();
+      return Object.freeze({
+        account: accountFromProfile(this.configuration, active.email, active.displayName),
+        email: active.email,
+        displayName: active.displayName,
+        tenantId: this.configuration.sharePointOrigin,
+        expiresAt,
+      });
+    } catch (error) {
+      // Limpia cookies y estado parcial de la sesión aislada si el login se cancela o falla.
+      await this.clearCache().catch(() => undefined);
+      throw error;
     }
-    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS).toISOString();
-    this.state = active;
-    this.cachedDigest = null;
-    await this.saveEncryptedSession(active, expiresAt);
-    return Object.freeze({
-      account: accountFromProfile(this.configuration, active.email, active.displayName),
-      email: active.email,
-      displayName: active.displayName,
-      tenantId: this.configuration.sharePointOrigin,
-      expiresAt,
-    });
   }
 
   /**
@@ -546,14 +763,22 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
     if (signal.aborted) {
       throw new IdentityError("AUTH_CANCELLED", "Se canceló la renovación.");
     }
-    const cookieHeader = this.getActiveCookieHeader();
-    const profile = await this.verifyCurrentUser(cookieHeader, signal);
+    this.assertActiveSession();
+    let profile: { readonly email: string; readonly displayName: string };
+    try {
+      profile = await this.verifyCurrentUser(signal);
+    } catch (error) {
+      if (error instanceof IdentityError && error.code === "AUTH_REAUTH_REQUIRED") {
+        profile = await this.renewSessionSilently(signal);
+      } else {
+        throw error;
+      }
+    }
     if (profile.email !== account.username.trim().toLowerCase()) {
       throw new IdentityError("AUTH_CANCELLED", "La identidad remota cambió.");
     }
-    const expiresAt = new Date(Date.now() + SESSION_DURATION_MS).toISOString();
-    this.state = { cookieHeader, email: profile.email, displayName: profile.displayName };
-    await this.saveEncryptedSession(this.state, expiresAt);
+    const expiresAt = await this.computeSessionExpiresAt();
+    this.state = { email: profile.email, displayName: profile.displayName };
     return Object.freeze({
       account: accountFromProfile(this.configuration, profile.email, profile.displayName),
       email: profile.email,
@@ -564,14 +789,14 @@ export class ElectronSharePointSsoProvider implements IdentityProvider {
   }
 
   /**
-   * Verifica que exista una sesión por cookies en memoria para satisfacer el contrato de `IdentityProvider`.
+   * Verifica que exista una sesión en memoria para satisfacer el contrato de `IdentityProvider`.
    *
    * @param _account - Cuenta asociada a la sesión activa.
    * @param _signal - Señal de cancelación no utilizada en modo basado en cookies.
-   * @returns Marcador fijo porque las cookies reales se inyectan exclusivamente en el proceso principal.
+   * @returns Marcador fijo porque las cookies reales se gestionan en la partición aislada.
    */
   public async accessToken(_account: AccountInfo, _signal: AbortSignal): Promise<string> {
-    this.getActiveCookieHeader();
+    this.assertActiveSession();
     return "session-managed-in-main";
   }
 
@@ -643,40 +868,91 @@ export class ElectronSharePointHttpAdapter {
 
     const effectiveSignal = signal ?? init.signal ?? new AbortController().signal;
     return this.sessionService.withAccessToken(effectiveSignal, async () => {
-      // Elimina content-length previo y materializa ReadableStream porque Electron session.fetch exige cuerpo en buffer.
-      const headers = new Headers(incomingHeaders);
-      headers.delete("content-length");
-      headers.set("Cookie", this.ssoProvider.getActiveCookieHeader());
-      headers.set("X-FORMS_BASED_AUTH_ACCEPTED", "f");
-
+      this.ssoProvider.assertActiveSession();
       const method = (init.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        headers.set("X-RequestDigest", await this.ssoProvider.ensureRequestDigest(effectiveSignal));
-      }
-
+      // Materializa ReadableStream una sola vez para permitir reintentos seguros ante 401/403.
       let body = init.body;
       if (hasReadableStream(body)) {
+        if (effectiveSignal.aborted) {
+          throw new IdentityError("AUTH_CANCELLED", "Se canceló la transferencia del cuerpo.");
+        }
         const chunks: Buffer[] = [];
+        let totalBytes = 0;
         const reader = body.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) chunks.push(Buffer.from(value));
+        const cancelStream = () => {
+          void reader.cancel?.(effectiveSignal.reason).catch(() => undefined);
+        };
+        effectiveSignal.addEventListener("abort", cancelStream, { once: true });
+        try {
+          while (true) {
+            if (effectiveSignal.aborted) {
+              cancelStream();
+              throw new IdentityError("AUTH_CANCELLED", "Se canceló la transferencia del cuerpo.");
+            }
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              totalBytes += value.byteLength;
+              if (totalBytes > MAX_HTTP_REQUEST_BODY_BYTES) {
+                await reader.cancel?.("body-too-large").catch(() => undefined);
+                throw new IdentityError(
+                  "REMOTE_BODY_TOO_LARGE",
+                  "El cuerpo de la solicitud supera el límite permitido.",
+                );
+              }
+              chunks.push(Buffer.from(value));
+            }
+          }
+        } finally {
+          effectiveSignal.removeEventListener("abort", cancelStream);
         }
         body = Buffer.concat(chunks);
       }
 
-      const fetchInit: RequestInit = {
-        method,
-        headers: Object.fromEntries(headers.entries()),
-        redirect: "error",
-        cache: "no-store",
-        signal: effectiveSignal,
-        ...(body !== undefined && body !== null && method !== "GET" && method !== "HEAD"
-          ? { body }
-          : {}),
+      const sendOnce = async (forceDigestRefresh: boolean): Promise<Response> => {
+        const headers = new Headers(incomingHeaders);
+        headers.delete("content-length");
+        headers.set("X-FORMS_BASED_AUTH_ACCEPTED", "f");
+        if (method !== "GET" && method !== "HEAD") {
+          headers.set(
+            "X-RequestDigest",
+            await this.ssoProvider.ensureRequestDigest(effectiveSignal, forceDigestRefresh),
+          );
+        }
+        const fetchInit: RequestInit = {
+          method,
+          headers: Object.fromEntries(headers.entries()),
+          credentials: "include",
+          redirect: "error",
+          cache: "no-store",
+          signal: effectiveSignal,
+          ...(body !== undefined && body !== null && method !== "GET" && method !== "HEAD"
+            ? { body }
+            : {}),
+        };
+        return this.ssoProvider.getSessionFetcher()(target.toString(), fetchInit);
       };
-      return this.ssoProvider.getSessionFetcher()(target.toString(), fetchInit);
+
+      let response = await sendOnce(false);
+      if (response.status === 403 && method !== "GET" && method !== "HEAD") {
+        void response.body?.cancel().catch(() => undefined);
+        response = await sendOnce(true);
+      }
+      if (response.status === 401) {
+        void response.body?.cancel().catch(() => undefined);
+        await this.ssoProvider.renewSessionSilently(effectiveSignal);
+        response = await sendOnce(true);
+        if (response.status === 401) {
+          void response.body?.cancel().catch(() => undefined);
+          this.ssoProvider.invalidateSession();
+          throw new IdentityError(
+            "AUTH_REAUTH_REQUIRED",
+            "Tu sesión de Microsoft/SharePoint expiró. Debes volver a iniciar sesión.",
+            true,
+          );
+        }
+      }
+      return response;
     });
   }
 }

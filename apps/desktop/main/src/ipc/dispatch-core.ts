@@ -3,16 +3,25 @@ import {
   invokeMessageSchema,
   operationContracts,
   requestEnvelopeSchema,
-  resultEnvelopeSchema,
   type OperationId,
   type PublicError,
   type ResultEnvelope,
 } from "@lobbycontrol/contracts";
 import { randomUUID } from "node:crypto";
+import type { ZodType } from "zod";
 import { isTrustedApplicationUrl } from "../security-policy.js";
 import { OperationRegistry } from "./operation-registry.js";
 
 const maximumMessageBytes = 1024 * 1024;
+const requestEnvelopeSchemas = new Map<
+  OperationId,
+  ZodType<{ readonly requestId: string; readonly payload: unknown }>
+>(
+  (Object.keys(operationContracts) as OperationId[]).map((opId) => [
+    opId,
+    requestEnvelopeSchema(operationContracts[opId].input),
+  ]),
+);
 
 /** Metadatos del remitente extraídos desde el evento IPC para verificar su origen. */
 export interface DispatchCaller {
@@ -132,7 +141,8 @@ export function createDispatcher(dependencies: DispatcherDependencies) {
 
     const { operationId, request } = messageResult.data;
     const contract = operationContracts[operationId];
-    const requestResult = requestEnvelopeSchema(contract.input).safeParse(request);
+    const requestValidator = requestEnvelopeSchemas.get(operationId)!;
+    const requestResult = requestValidator.safeParse(request);
     if (!requestResult.success) {
       return failure(correlationId, "VALIDATION_REQUEST", "La solicitud no es válida.");
     }
@@ -140,11 +150,12 @@ export function createDispatcher(dependencies: DispatcherDependencies) {
     if (operationId === "operation.cancel") {
       const input = cancelOperationInputSchema.parse(requestResult.data.payload);
       const result = registry.cancel(input.requestId, caller.webContentsId);
-      return resultEnvelopeSchema(contract.output).parse({
+      const parsedOutput = contract.output.parse(result);
+      return {
         ok: true,
-        data: result,
+        data: parsedOutput,
         correlationId,
-      });
+      };
     }
 
     const handler = dependencies.handlers[operationId];
@@ -199,11 +210,11 @@ export function createDispatcher(dependencies: DispatcherDependencies) {
         dependencies.onInternalError?.(correlationId, operationId);
         return failure(correlationId, "INTERNAL_ERROR", "No fue posible completar la operación.");
       }
-      return resultEnvelopeSchema(contract.output).parse({
+      return {
         ok: true,
         data: outputResult.data,
         correlationId,
-      });
+      };
     } catch (error: unknown) {
       if (controller.signal.aborted) {
         const timedOut = controller.signal.reason === "timeout";

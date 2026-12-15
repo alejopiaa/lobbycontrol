@@ -80,7 +80,17 @@ function createMainWindow(): BrowserWindow {
   window.on("closed", () => {
     if (mainWindow === window) mainWindow = null;
   });
-  void window.loadURL(applicationUrl);
+  void window.loadURL(applicationUrl).catch((error: unknown) => {
+    console.error("[desktop] No se pudo cargar la interfaz principal.", error);
+    if (!window.isDestroyed()) {
+      dialog.showErrorBox(
+        "LobbyControl",
+        "No fue posible cargar la interfaz principal de la aplicación.",
+      );
+      window.destroy();
+    }
+    app.exit(1);
+  });
   return window;
 }
 
@@ -116,4 +126,13 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", shutdownServices);
+let isQuitting = false;
+
+app.on("before-quit", (event) => {
+  if (isQuitting) return;
+  event.preventDefault();
+  isQuitting = true;
+  void shutdownServices().finally(() => {
+    app.quit();
+  });
+});

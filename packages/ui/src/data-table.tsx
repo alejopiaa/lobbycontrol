@@ -1,13 +1,4 @@
 import {
-  flexRender,
-  rowSortingFeature,
-  tableFeatures,
-  useTable,
-  type ColumnDef,
-  type RowData,
-  type SortingState,
-} from "@tanstack/react-table";
-import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -16,10 +7,8 @@ import {
   ChevronsLeft,
   ChevronsRight,
 } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { cn } from "./utils.js";
-
-const features = tableFeatures({ rowSortingFeature });
 
 /** Definición de columna tipada para {@link UniversalTableLayout}. */
 export interface EditorialColumnDef<T> {
@@ -29,7 +18,7 @@ export interface EditorialColumnDef<T> {
   readonly header: string;
   /** Subtítulo opcional mostrado debajo de la cabecera. */
   readonly subHeader?: string | undefined;
-  /** Clave del objeto fila utilizada como descriptor en TanStack Table. */
+  /** Clave del objeto fila asociada a la columna. */
   readonly accessorKey?: (keyof T & string) | undefined;
   /** Habilita el ciclo de ordenamiento al pulsar la cabecera cuando hay `onSortingChange`. */
   readonly sortable?: boolean | undefined;
@@ -52,7 +41,7 @@ export interface TableSortState {
 }
 
 /** Propiedades de configuración para el componente de tabla {@link UniversalTableLayout}. */
-export interface UniversalTableLayoutProps<T extends RowData> {
+export interface UniversalTableLayoutProps<T> {
   /** Columnas visibles en orden de renderizado. */
   readonly columns: ReadonlyArray<EditorialColumnDef<T>>;
   /** Filas de la página actual. */
@@ -96,7 +85,7 @@ export interface UniversalTableLayoutProps<T extends RowData> {
  * />
  * ```
  */
-export function UniversalTableLayout<T extends RowData>({
+export function UniversalTableLayout<T>({
   className,
   columns,
   emptyMessage,
@@ -112,38 +101,6 @@ export function UniversalTableLayout<T extends RowData>({
   sorting,
   totalItems,
 }: UniversalTableLayoutProps<T>) {
-  const columnMap = useMemo(() => {
-    const map = new Map<string, EditorialColumnDef<T>>();
-    for (const col of columns) map.set(col.id, col);
-    return map;
-  }, [columns]);
-
-  const tableColumns = useMemo<ColumnDef<typeof features, T>[]>(
-    () =>
-      columns.map((col) => ({
-        id: col.id,
-        header: () => col.header,
-        cell: (ctx) => col.renderCell(ctx.row.original, ctx.row.index),
-        enableSorting: Boolean(col.sortable && onSortingChange),
-      })),
-    [columns, onSortingChange],
-  );
-
-  const sortingState = useMemo<SortingState>(
-    () => (sorting ? [{ id: sorting.id, desc: sorting.desc }] : []),
-    [sorting],
-  );
-
-  const table = useTable<typeof features, T>({
-    features,
-    data: rows as T[],
-    columns: tableColumns,
-    getRowId: (originalRow, index) => getRowKey(originalRow, index),
-    // El ordenamiento se delega siempre al servidor o capa superior vía onSortingChange
-    manualSorting: true,
-    state: { sorting: sortingState },
-  });
-
   const handleSortToggle = (column: EditorialColumnDef<T>) => {
     if (!column.sortable || !onSortingChange) return;
     if (!sorting || sorting.id !== column.id) {
@@ -164,80 +121,83 @@ export function UniversalTableLayout<T extends RowData>({
     Boolean(onPageChange);
   const safeTotal = totalItems ?? rows.length;
   const safePageSize = pageSize ?? Math.max(rows.length, 1);
-  const safePage = page ?? 1;
   const totalPages = Math.max(1, Math.ceil(safeTotal / safePageSize));
+  const safePage = Math.min(totalPages, Math.max(1, page ?? 1));
   const rangeStart = safeTotal === 0 ? 0 : (safePage - 1) * safePageSize + 1;
   const rangeEnd = Math.min(safeTotal, safePage * safePageSize);
-  const tableRows = table.getCoreRowModel().rows;
-  // Activa table-fixed cuando hay anchos explícitos para evitar que el contenido rompa proporciones
-  const useFixedTable = fixedLayout ?? columns.some((col) => Boolean(col.widthClass));
+  // Impone table-fixed por defecto para garantizar que ninguna tabla genere desplazamiento horizontal.
+  const useFixedTable = fixedLayout ?? true;
 
   return (
-    <div className={cn("w-full", className)}>
-      <div className="w-full overflow-x-auto">
+    <div className={cn("w-full min-w-0", className)}>
+      <div className="w-full min-w-0 overflow-x-hidden">
         <table
           className={cn("w-full border-collapse text-left text-xs", useFixedTable && "table-fixed")}
         >
           <thead>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <tr
-                className="border-b border-border font-mono text-xs uppercase tracking-wider text-muted-foreground"
-                key={headerGroup.id}
-              >
-                {headerGroup.headers.map((header) => {
-                  const col = columnMap.get(header.column.id);
-                  const isSorted = col ? sorting?.id === col.id : false;
-                  const alignClass =
-                    col?.align === "right"
-                      ? "text-right"
-                      : col?.align === "center"
-                        ? "text-center"
-                        : "text-left";
-                  return (
-                    <th
-                      className={cn(
-                        "px-3.5 py-3 font-semibold whitespace-nowrap first:pl-0 last:pr-0",
-                        alignClass,
-                        col?.widthClass,
-                      )}
-                      key={header.id}
-                      scope="col"
-                    >
-                      {col?.sortable && onSortingChange ? (
-                        <button
-                          className="inline-flex items-center gap-1 uppercase hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                          onClick={() => handleSortToggle(col)}
-                          type="button"
-                        >
-                          <span>{col.header}</span>
-                          {isSorted ? (
-                            sorting?.desc ? (
-                              <ArrowDown aria-hidden="true" className="size-3" />
-                            ) : (
-                              <ArrowUp aria-hidden="true" className="size-3" />
-                            )
+            <tr className="border-b border-border font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              {columns.map((col) => {
+                const isSorted = sorting?.id === col.id;
+                const ariaSort: "ascending" | "descending" | "none" | undefined =
+                  col.sortable && onSortingChange
+                    ? isSorted
+                      ? sorting?.desc
+                        ? "descending"
+                        : "ascending"
+                      : "none"
+                    : undefined;
+                const alignClass =
+                  col.align === "right"
+                    ? "text-right"
+                    : col.align === "center"
+                      ? "text-center"
+                      : "text-left";
+                return (
+                  <th
+                    aria-sort={ariaSort}
+                    className={cn(
+                      "min-w-0 overflow-hidden px-3.5 py-3 font-semibold whitespace-nowrap first:pl-0 last:pr-0",
+                      alignClass,
+                      col.widthClass,
+                    )}
+                    key={col.id}
+                    scope="col"
+                    title={col.header}
+                  >
+                    {col.sortable && onSortingChange ? (
+                      <button
+                        className="inline-flex max-w-full min-w-0 items-center gap-1 uppercase hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                        onClick={() => handleSortToggle(col)}
+                        type="button"
+                      >
+                        <span className="truncate">{col.header}</span>
+                        {isSorted ? (
+                          sorting?.desc ? (
+                            <ArrowDown aria-hidden="true" className="size-3 shrink-0" />
                           ) : (
-                            <ArrowUpDown aria-hidden="true" className="size-3 opacity-50" />
-                          )}
-                        </button>
-                      ) : (
-                        <div>
-                          <span>{col?.header ?? header.column.id}</span>
-                          {col?.subHeader ? (
-                            <div className="font-sans text-xs font-normal normal-case tracking-normal text-muted-foreground">
-                              {col.subHeader}
-                            </div>
-                          ) : null}
-                        </div>
-                      )}
-                    </th>
-                  );
-                })}
-              </tr>
-            ))}
+                            <ArrowUp aria-hidden="true" className="size-3 shrink-0" />
+                          )
+                        ) : (
+                          <ArrowUpDown aria-hidden="true" className="size-3 shrink-0 opacity-50" />
+                        )}
+                      </button>
+                    ) : (
+                      <div className="min-w-0">
+                        <span className="block truncate">{col.header}</span>
+                        {col.subHeader ? (
+                          <div className="truncate font-sans text-xs font-normal normal-case tracking-normal text-muted-foreground">
+                            {col.subHeader}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+                  </th>
+                );
+              })}
+            </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {tableRows.length === 0 ? (
+            {rows.length === 0 ? (
               <tr>
                 <td
                   className="py-8 text-center text-xs font-medium text-muted-foreground"
@@ -247,44 +207,79 @@ export function UniversalTableLayout<T extends RowData>({
                 </td>
               </tr>
             ) : (
-              tableRows.map((row) => {
+              rows.map((row, rowIndex) => {
+                const rowKey = getRowKey(row, rowIndex);
                 const isSelected =
                   selectedRowKey !== null &&
                   selectedRowKey !== undefined &&
-                  row.id === selectedRowKey;
+                  rowKey === selectedRowKey;
                 return (
                   <tr
                     className={cn(
                       "group/row transition-colors",
                       isSelected ? "bg-primary/10 hover:bg-primary/15" : "hover:bg-muted/40",
-                      onRowClick && "cursor-pointer",
+                      onRowClick &&
+                        "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus",
                     )}
                     data-selected={isSelected ? "true" : undefined}
-                    key={row.id}
-                    onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+                    key={rowKey}
+                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    onKeyDown={
+                      onRowClick
+                        ? (event) => {
+                            if (event.target !== event.currentTarget) return;
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              onRowClick(row);
+                              return;
+                            }
+                            if (event.key === "ArrowDown" && rowIndex < rows.length - 1) {
+                              event.preventDefault();
+                              const nextRow = rows[rowIndex + 1];
+                              if (nextRow) {
+                                onRowClick(nextRow);
+                                const nextEl = event.currentTarget
+                                  .nextElementSibling as HTMLElement | null;
+                                nextEl?.focus();
+                                nextEl?.scrollIntoView?.({ block: "nearest" });
+                              }
+                              return;
+                            }
+                            if (event.key === "ArrowUp" && rowIndex > 0) {
+                              event.preventDefault();
+                              const prevRow = rows[rowIndex - 1];
+                              if (prevRow) {
+                                onRowClick(prevRow);
+                                const prevEl = event.currentTarget
+                                  .previousElementSibling as HTMLElement | null;
+                                prevEl?.focus();
+                                prevEl?.scrollIntoView?.({ block: "nearest" });
+                              }
+                            }
+                          }
+                        : undefined
+                    }
+                    tabIndex={onRowClick ? 0 : undefined}
                   >
-                    {row.getAllCells().map((cell) => {
-                      const col = columnMap.get(cell.column.id);
+                    {columns.map((col) => {
                       const alignClass =
-                        col?.align === "right"
+                        col.align === "right"
                           ? "text-right"
-                          : col?.align === "center"
+                          : col.align === "center"
                             ? "text-center"
                             : "text-left";
                       return (
                         <td
                           className={cn(
-                            "px-3.5 py-3.5 align-top leading-relaxed first:pl-0 last:pr-0",
+                            "min-w-0 overflow-hidden px-3.5 py-3.5 align-top leading-relaxed first:pl-0 last:pr-0",
                             isSelected && "first:border-l-2 first:border-l-primary first:pl-2",
                             alignClass,
-                            col?.mono && "font-mono tabular-nums",
-                            col?.widthClass,
+                            col.mono && "font-mono tabular-nums",
+                            col.widthClass,
                           )}
-                          key={cell.id}
+                          key={`${rowKey}-${col.id}`}
                         >
-                          {col
-                            ? col.renderCell(cell.row.original, cell.row.index)
-                            : flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          {col.renderCell(row, rowIndex)}
                         </td>
                       );
                     })}

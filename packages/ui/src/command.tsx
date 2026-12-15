@@ -1,7 +1,7 @@
 import { Command as CommandPrimitive } from "cmdk";
 import { Check, ChevronsUpDown, Search } from "lucide-react";
 import type { ComponentPropsWithoutRef, ElementRef } from "react";
-import { forwardRef, useMemo, useState } from "react";
+import { forwardRef, useId, useMemo, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "./overlays.js";
 import { cn } from "./utils.js";
 
@@ -139,6 +139,8 @@ export interface ComboboxListProps {
   readonly autoFocus?: boolean | undefined;
   /** Muestra un esqueleto de carga en lugar de las opciones. */
   readonly loading?: boolean | undefined;
+  /** Identificador DOM opcional de la lista para asociar `aria-controls`. */
+  readonly listId?: string | undefined;
   /** Callback invocado con el nuevo valor seleccionado. */
   readonly onSelectValue: (value: string) => void;
 }
@@ -168,6 +170,7 @@ export function ComboboxList({
   allOptionLabel,
   autoFocus = false,
   emptyMessage = "Sin resultados",
+  listId,
   loading = false,
   onSelectValue,
   options,
@@ -180,15 +183,23 @@ export function ComboboxList({
     [search],
   );
 
+  const indexedOptions = useMemo(
+    () =>
+      options.map((option) => ({
+        option,
+        haystack: normalizeSearchText(
+          `${option.label} ${option.hint ?? ""} ${option.keywords ?? ""}`,
+        ),
+      })),
+    [options],
+  );
+
   const filteredOptions = useMemo(() => {
     if (normalizedTerms.length === 0) return options;
-    return options.filter((option) => {
-      const haystack = normalizeSearchText(
-        `${option.label} ${option.hint ?? ""} ${option.keywords ?? ""}`,
-      );
-      return normalizedTerms.every((term) => haystack.includes(term));
-    });
-  }, [normalizedTerms, options]);
+    return indexedOptions
+      .filter(({ haystack }) => normalizedTerms.every((term) => haystack.includes(term)))
+      .map(({ option }) => option);
+  }, [indexedOptions, normalizedTerms, options]);
 
   const statusText = loading && options.length === 0 ? "Cargando opciones..." : emptyMessage;
 
@@ -201,7 +212,7 @@ export function ComboboxList({
         placeholder={searchPlaceholder}
         value={search}
       />
-      <CommandList>
+      <CommandList id={listId}>
         {filteredOptions.length === 0 && !allOptionLabel ? (
           <div className="py-4 text-center text-xs text-muted-foreground">{statusText}</div>
         ) : null}
@@ -301,6 +312,7 @@ export function Combobox({
   value,
 }: ComboboxProps) {
   const [open, setOpen] = useState(false);
+  const listId = useId();
   const selectedLabel = useMemo(
     () => options.find((item) => item.value === value)?.label ?? (value || null),
     [options, value],
@@ -310,6 +322,7 @@ export function Combobox({
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
         <button
+          aria-controls={listId}
           aria-expanded={open}
           className={cn(
             "inline-flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-surface px-2.5 py-1 text-left text-xs text-foreground shadow-xs outline-none transition-colors hover:bg-muted/40 focus-visible:border-focus focus-visible:ring-2 focus-visible:ring-focus/30 disabled:cursor-not-allowed disabled:opacity-50",
@@ -330,6 +343,7 @@ export function Combobox({
           allOptionLabel={allOptionLabel}
           autoFocus
           emptyMessage={emptyMessage}
+          listId={listId}
           onSelectValue={(next) => {
             onChange(next);
             setOpen(false);

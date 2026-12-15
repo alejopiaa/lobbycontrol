@@ -1,5 +1,9 @@
+import { useMemo, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { CHART_TOOLTIP_STYLE } from "./chart-advanced.js";
 import { cn } from "./utils.js";
+
+export * from "./chart-advanced.js";
 
 /** Punto de datos individual para gráficos de barras simples. */
 export interface ChartDatum {
@@ -23,9 +27,17 @@ export interface AccessibleBarChartProps {
   readonly fillVar?: string | undefined;
   /** Orientación del trazado de barras (`vertical` u `horizontal`). */
   readonly orientation?: "vertical" | "horizontal" | undefined;
+  /** Grosor máximo de cada barra en píxeles. */
+  readonly barSize?: number | undefined;
+  /** Límite de caracteres visibles en etiquetas del eje Y horizontal. */
+  readonly maxLabelLength?: number | undefined;
+  /** Ícono decorativo opcional junto al título. */
+  readonly headerIcon?: ReactNode | undefined;
+  /** Acción o selector opcional alineado a la derecha del encabezado. */
+  readonly headerAction?: ReactNode | undefined;
 }
 
-/** Definición de una serie para gráficos de barras agrupadas. */
+/** Definición de una serie para gráficos de barras agrupadas o apiladas. */
 export interface ChartSeriesDef {
   /** Clave de propiedad numérica dentro de cada fila de datos. */
   readonly key: string;
@@ -41,7 +53,7 @@ export interface AccessibleGroupedBarChartProps {
   readonly data: ReadonlyArray<Readonly<Record<string, string | number>>>;
   /** Clave de propiedad que identifica la categoría principal de cada fila. */
   readonly categoryKey: string;
-  /** Lista de series a comparar en paralelo por categoría. */
+  /** Lista de series a comparar o apilar por categoría. */
   readonly series: ReadonlyArray<ChartSeriesDef>;
   /** Título visible y encabezado del gráfico. */
   readonly title: string;
@@ -49,6 +61,16 @@ export interface AccessibleGroupedBarChartProps {
   readonly summary: string;
   /** Clases CSS adicionales para el contenedor externo. */
   readonly className?: string | undefined;
+  /** Apila las series verticalmente bajo un único `stackId` cuando es `true`. */
+  readonly stacked?: boolean | undefined;
+  /** Grosor máximo de cada barra en píxeles. */
+  readonly barSize?: number | undefined;
+  /** Ángulo de rotación opcional para las etiquetas del eje X. */
+  readonly xAxisAngle?: number | undefined;
+  /** Ícono decorativo opcional junto al título. */
+  readonly headerIcon?: ReactNode | undefined;
+  /** Control o selector opcional alineado a la derecha del encabezado. */
+  readonly headerAction?: ReactNode | undefined;
 }
 
 /**
@@ -64,14 +86,25 @@ export interface AccessibleGroupedBarChartProps {
  * ```
  */
 export function AccessibleBarChart({
+  barSize,
   className,
   data,
   fillVar = "var(--chart-1)",
+  headerAction,
+  headerIcon,
+  maxLabelLength,
   orientation = "vertical",
   summary,
   title,
 }: AccessibleBarChartProps) {
   const isHorizontal = orientation === "horizontal";
+  const chartData = useMemo(() => [...data], [data]);
+
+  const formatYAxisLabel = (value: unknown): string => {
+    const text = String(value ?? "");
+    if (!maxLabelLength || text.length <= maxLabelLength) return text;
+    return `${text.slice(0, Math.max(1, maxLabelLength - 1)).trimEnd()}…`;
+  };
 
   return (
     <figure
@@ -80,9 +113,19 @@ export function AccessibleBarChart({
         className,
       )}
     >
-      <figcaption className="mb-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">{title}</h3>
-        <p className="text-xs text-muted-foreground">{summary}</p>
+      <figcaption className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            {headerIcon ? (
+              <span aria-hidden="true" className="text-muted-foreground">
+                {headerIcon}
+              </span>
+            ) : null}
+            <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">{title}</h3>
+          </div>
+          <p className="text-xs text-muted-foreground">{summary}</p>
+        </div>
+        {headerAction ? <div className="shrink-0">{headerAction}</div> : null}
       </figcaption>
       {/* SVG oculto para lectores de pantalla; initialDimension y minWidth=0 evitan avisos en SSR y desbordes flex */}
       <div aria-hidden="true" className="h-60 w-full min-w-0">
@@ -94,7 +137,7 @@ export function AccessibleBarChart({
           width="100%"
         >
           <BarChart
-            data={[...data]}
+            data={chartData}
             layout={isHorizontal ? "vertical" : "horizontal"}
             margin={isHorizontal ? { left: 8, right: 16 } : { left: 0, right: 0 }}
           >
@@ -121,6 +164,7 @@ export function AccessibleBarChart({
                   tickLine={false}
                   type="category"
                   width={190}
+                  {...(maxLabelLength ? { tickFormatter: formatYAxisLabel } : {})}
                 />
               </>
             ) : (
@@ -140,11 +184,12 @@ export function AccessibleBarChart({
                 />
               </>
             )}
-            <Tooltip cursor={{ fill: "var(--muted)" }} />
+            <Tooltip contentStyle={CHART_TOOLTIP_STYLE} cursor={{ fill: "var(--muted)" }} />
             <Bar
               dataKey="value"
               fill={fillVar}
               radius={isHorizontal ? [0, 4, 4, 0] : [4, 4, 0, 0]}
+              {...(barSize !== undefined ? { barSize } : {})}
             />
           </BarChart>
         </ResponsiveContainer>
@@ -159,8 +204,8 @@ export function AccessibleBarChart({
           </tr>
         </thead>
         <tbody>
-          {data.map((item) => (
-            <tr key={item.label}>
+          {data.map((item, itemIndex) => (
+            <tr key={`${item.label}-${itemIndex}`}>
               <th scope="row">{item.label}</th>
               <td>{item.value}</td>
             </tr>
@@ -172,7 +217,7 @@ export function AccessibleBarChart({
 }
 
 /**
- * Gráfico de barras agrupadas multi-serie con tabla `sr-only` equivalente para accesibilidad.
+ * Gráfico de barras agrupadas o apiladas multi-serie con tabla `sr-only` equivalente para accesibilidad.
  *
  * @example
  * ```tsx
@@ -183,19 +228,27 @@ export function AccessibleBarChart({
  *     { key: "activas", label: "Activas", fillVar: "var(--accent)" },
  *     { key: "cerradas", label: "Cerradas", fillVar: "var(--muted)" },
  *   ]}
+ *   stacked
  *   summary="Comparativa por área"
  *   title="Estado comparativo"
  * />
  * ```
  */
 export function AccessibleGroupedBarChart({
+  barSize,
   categoryKey,
   className,
   data,
+  headerAction,
+  headerIcon,
   series,
+  stacked = false,
   summary,
   title,
+  xAxisAngle,
 }: AccessibleGroupedBarChartProps) {
+  const chartData = useMemo(() => data.map((row) => ({ ...row })), [data]);
+
   return (
     <figure
       className={cn(
@@ -203,38 +256,60 @@ export function AccessibleGroupedBarChart({
         className,
       )}
     >
-      <figcaption className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">{title}</h3>
+      <figcaption className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            {headerIcon ? (
+              <span aria-hidden="true" className="text-muted-foreground">
+                {headerIcon}
+              </span>
+            ) : null}
+            <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">{title}</h3>
+          </div>
           <p className="text-xs text-muted-foreground">{summary}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground">
-          {series.map((item) => (
-            <span className="inline-flex items-center gap-1.5" key={item.key}>
-              <svg aria-hidden="true" className="size-2 shrink-0" viewBox="0 0 8 8">
-                <circle cx="4" cy="4" fill={item.fillVar} r="4" />
-              </svg>
-              <span>{item.label}</span>
-            </span>
-          ))}
-        </div>
+        {headerAction ? <div className="shrink-0">{headerAction}</div> : null}
       </figcaption>
+
+      <div className="mb-2 flex flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground">
+        {series.map((item) => (
+          <span className="inline-flex items-center gap-1.5" key={item.key}>
+            <svg aria-hidden="true" className="size-2 shrink-0" viewBox="0 0 8 8">
+              <circle cx="4" cy="4" fill={item.fillVar} r="4" />
+            </svg>
+            <span>{item.label}</span>
+          </span>
+        ))}
+      </div>
+
       {/* SVG oculto para lectores de pantalla; initialDimension y minWidth=0 evitan avisos en SSR y desbordes flex */}
-      <div aria-hidden="true" className="h-60 w-full min-w-0">
+      <div aria-hidden="true" className="h-56 w-full min-w-0">
         <ResponsiveContainer
           height="100%"
-          initialDimension={{ width: 640, height: 240 }}
+          initialDimension={{ width: 640, height: 224 }}
           minHeight={200}
           minWidth={0}
           width="100%"
         >
-          <BarChart data={data.map((row) => ({ ...row }))}>
+          <BarChart
+            data={chartData}
+            margin={{
+              top: 4,
+              right: 8,
+              left: -12,
+              bottom: xAxisAngle ? 14 : 0,
+            }}
+          >
             <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
             <XAxis
               dataKey={categoryKey}
               fontSize={11}
+              height={xAxisAngle ? 44 : 28}
+              interval={0}
               stroke="var(--muted-foreground)"
+              textAnchor={xAxisAngle ? "end" : "middle"}
               tickLine={false}
+              {...(xAxisAngle !== undefined ? { angle: xAxisAngle } : {})}
             />
             <YAxis
               allowDecimals={false}
@@ -242,14 +317,16 @@ export function AccessibleGroupedBarChart({
               stroke="var(--muted-foreground)"
               tickLine={false}
             />
-            <Tooltip cursor={{ fill: "var(--muted)" }} />
-            {series.map((item) => (
+            <Tooltip contentStyle={CHART_TOOLTIP_STYLE} cursor={{ fill: "var(--muted)" }} />
+            {series.map((item, idx) => (
               <Bar
                 dataKey={item.key}
                 fill={item.fillVar}
                 key={item.key}
                 name={item.label}
-                radius={[4, 4, 0, 0]}
+                radius={!stacked || idx === series.length - 1 ? [3, 3, 0, 0] : [0, 0, 0, 0]}
+                {...(barSize !== undefined ? { barSize } : {})}
+                {...(stacked ? { stackId: "stack" } : {})}
               />
             ))}
           </BarChart>

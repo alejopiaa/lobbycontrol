@@ -60,7 +60,7 @@ interface PillGeometry {
 export const TabsList = forwardRef<
   ElementRef<typeof TabsPrimitive.List>,
   ComponentPropsWithoutRef<typeof TabsPrimitive.List> & VariantProps<typeof tabsListVariants>
->(({ children, className, variant, ...props }, forwardedRef) => {
+>(({ children, className, variant = "editorial", ...props }, forwardedRef) => {
   const internalRef = useRef<ElementRef<typeof TabsPrimitive.List> | null>(null);
   const [pill, setPill] = useState<PillGeometry | null>(null);
 
@@ -117,6 +117,7 @@ export const TabsList = forwardRef<
     mutationObserver?.observe(listEl, {
       attributes: true,
       attributeFilter: ["data-state"],
+      characterData: true,
       childList: true,
       subtree: true,
     });

@@ -15,7 +15,23 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 const storageKey = "lobbycontrol-theme";
 
 function systemTheme(): "light" | "dark" {
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  try {
+    if (typeof window !== "undefined" && typeof window.matchMedia !== "undefined") {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+  } catch {
+    // Ignora entornos sin soporte de media queries.
+  }
+  return "light";
+}
+
+function readStoredTheme(): Theme {
+  try {
+    const saved = typeof window !== "undefined" ? window.localStorage.getItem(storageKey) : null;
+    return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
+  } catch {
+    return "system";
+  }
 }
 
 /**
@@ -29,27 +45,43 @@ function systemTheme(): "light" | "dark" {
  * ```
  */
 export function ThemeProvider({ children }: { readonly children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = window.localStorage.getItem(storageKey);
-    return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
-  });
+  const [theme, setTheme] = useState<Theme>(readStoredTheme);
   const [system, setSystem] = useState<"light" | "dark">(systemTheme);
   const resolvedTheme = theme === "system" ? system : theme;
 
   useEffect(() => {
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    let query: MediaQueryList;
+    try {
+      query = window.matchMedia("(prefers-color-scheme: dark)");
+    } catch {
+      return;
+    }
     const update = () => setSystem(query.matches ? "dark" : "light");
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
-    window.localStorage.setItem(storageKey, theme);
+    if (typeof document !== "undefined") {
+      document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
+    }
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(storageKey, theme);
+      }
+    } catch {
+      // Ignora bloqueos de almacenamiento local en sesiones restringidas.
+    }
   }, [resolvedTheme, theme]);
 
   const value = useMemo(() => ({ theme, resolvedTheme, setTheme }), [resolvedTheme, theme]);
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+/** Versión opcional de {@link useTheme} que devuelve `null` si no existe un {@link ThemeProvider} montado. */
+export function useOptionalTheme(): ThemeContextValue | null {
+  return useContext(ThemeContext);
 }
 
 /**

@@ -23,7 +23,7 @@ export const semanticDotVariants = cva("inline-block size-1.5 shrink-0 rounded-f
 });
 
 const statusTextVariants = cva(
-  "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs leading-tight transition-colors duration-150",
+  "inline-flex max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs leading-tight transition-colors duration-150",
   {
     variants: {
       tone: {
@@ -65,11 +65,16 @@ export function StatusIndicator({
   label,
   mono = false,
   pulse = false,
+  title,
   tone = "neutral",
   ...props
 }: StatusIndicatorProps) {
   return (
-    <span className={cn(statusTextVariants({ tone }), mono && "font-mono", className)} {...props}>
+    <span
+      className={cn(statusTextVariants({ tone }), mono && "font-mono", className)}
+      title={title ?? label}
+      {...props}
+    >
       <span
         aria-hidden="true"
         className="relative inline-flex size-1.5 shrink-0 items-center justify-center"
@@ -84,7 +89,7 @@ export function StatusIndicator({
         ) : null}
         <span className={cn(semanticDotVariants({ tone }), "relative")} />
       </span>
-      <span>{label}</span>
+      <span className="truncate">{label}</span>
     </span>
   );
 }

@@ -4,6 +4,7 @@ import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { X } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { Toaster as Sonner, toast } from "sonner";
+import { useOptionalTheme } from "./theme.js";
 import { cn } from "./utils.js";
 
 /** Raíz del diálogo modal basada en Radix Dialog. */
@@ -152,7 +153,8 @@ export function TooltipContent({
 
 /** Contenedor raíz de notificaciones toast basado en `sonner`. */
 export function Toaster() {
-  return <Sonner closeButton richColors theme="system" />;
+  const themeContext = useOptionalTheme();
+  return <Sonner closeButton richColors theme={themeContext?.resolvedTheme ?? "system"} />;
 }
 
 /** Fachada inmutable de utilidades para disparar notificaciones toast (`success`, `error`, `info`). */

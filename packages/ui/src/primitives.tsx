@@ -1,12 +1,14 @@
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { AlertCircle, Inbox, LoaderCircle, TriangleAlert } from "lucide-react";
-import type {
-  ButtonHTMLAttributes,
-  HTMLAttributes,
-  InputHTMLAttributes,
-  ReactNode,
-  SelectHTMLAttributes,
+import {
+  cloneElement,
+  isValidElement,
+  type ButtonHTMLAttributes,
+  type HTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
 } from "react";
 import { cn } from "./utils.js";
 
@@ -47,9 +49,15 @@ export interface ButtonProps
  * <Button size="sm" variant="secondary">Guardar</Button>
  * ```
  */
-export function Button({ asChild = false, className, size, variant, ...props }: ButtonProps) {
+export function Button({ asChild = false, className, size, type, variant, ...props }: ButtonProps) {
   const Component = asChild ? Slot : "button";
-  return <Component className={cn(buttonVariants({ size, variant }), className)} {...props} />;
+  return (
+    <Component
+      className={cn(buttonVariants({ size, variant }), className)}
+      {...(!asChild ? { type: type ?? "button" } : type !== undefined ? { type } : {})}
+      {...props}
+    />
+  );
 }
 
 /** Campo de entrada de texto estilizado con soporte de foco y estado inválido accesible. */
@@ -116,12 +124,33 @@ export function Field({
   label,
   ...props
 }: FieldProps) {
+  const describedById = error
+    ? `${htmlFor}-error`
+    : description
+      ? `${htmlFor}-description`
+      : undefined;
+  const enhancedChild = isValidElement<{
+    "aria-describedby"?: string | undefined;
+    "aria-invalid"?: boolean | "true" | "false" | undefined;
+  }>(children)
+    ? cloneElement(children, {
+        ...(describedById
+          ? {
+              "aria-describedby":
+                [children.props["aria-describedby"], describedById].filter(Boolean).join(" ") ||
+                undefined,
+            }
+          : {}),
+        ...(error && children.props["aria-invalid"] === undefined ? { "aria-invalid": true } : {}),
+      })
+    : children;
+
   return (
     <div className={cn("grid gap-2", className)} {...props}>
       <label className="text-sm font-medium text-foreground" htmlFor={htmlFor}>
         {label}
       </label>
-      {children}
+      {enhancedChild}
       {error ? (
         <p
           className="flex items-center gap-1.5 text-sm text-danger"

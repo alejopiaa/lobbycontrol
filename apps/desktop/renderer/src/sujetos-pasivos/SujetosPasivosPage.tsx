@@ -741,11 +741,22 @@ function SujetosPasivosDirectoryTab({
           inspector={
             <UniversalInspectorLayout
               ariaLabel={selected?.name ?? "Sujeto pasivo"}
-              footer={
+              hasNext={inspectorNav.hasNext}
+              hasPrevious={inspectorNav.hasPrevious}
+              headerBadge={
                 selected ? (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap gap-1.5">
+                  <StatusIndicator
+                    label={selected.current ? "Vigente" : "No vigente"}
+                    tone={selected.current ? "success" : "neutral"}
+                  />
+                ) : undefined
+              }
+              headerExtra={
+                selected ? (
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-3 gap-1.5">
                       <Button
+                        className="justify-center px-2"
                         onClick={() =>
                           void navigate(
                             `/solicitudes?tab=solicitudes&sujetoPasivo=${encodeURIComponent(selected.name)}`,
@@ -755,10 +766,11 @@ function SujetosPasivosDirectoryTab({
                         type="button"
                         variant="secondary"
                       >
-                        <FileText aria-hidden="true" className="size-3.5" />
-                        Ver solicitudes
+                        <FileText aria-hidden="true" className="size-3.5 shrink-0" />
+                        Solicitudes
                       </Button>
                       <Button
+                        className="justify-center px-2"
                         onClick={() =>
                           void navigate(`/viajes?sujetoPasivo=${encodeURIComponent(selected.name)}`)
                         }
@@ -766,10 +778,11 @@ function SujetosPasivosDirectoryTab({
                         type="button"
                         variant="secondary"
                       >
-                        <Briefcase aria-hidden="true" className="size-3.5" />
-                        Ver viajes
+                        <Briefcase aria-hidden="true" className="size-3.5 shrink-0" />
+                        Viajes
                       </Button>
                       <Button
+                        className="justify-center px-2"
                         onClick={() =>
                           void navigate(
                             `/donativos?sujetoPasivo=${encodeURIComponent(selected.name)}`,
@@ -779,8 +792,8 @@ function SujetosPasivosDirectoryTab({
                         type="button"
                         variant="secondary"
                       >
-                        <Gift aria-hidden="true" className="size-3.5" />
-                        Ver donativos
+                        <Gift aria-hidden="true" className="size-3.5 shrink-0" />
+                        Donativos
                       </Button>
                     </div>
                     {matchedRepresentation ? (
@@ -792,21 +805,11 @@ function SujetosPasivosDirectoryTab({
                         type="button"
                         variant="primary"
                       >
-                        <UserCheck aria-hidden="true" className="size-3.5" />
+                        <UserCheck aria-hidden="true" className="size-3.5 shrink-0" />
                         {switchingProfile ? "Cambiando perfil..." : "Ver como este perfil"}
                       </Button>
                     ) : null}
                   </div>
-                ) : undefined
-              }
-              hasNext={inspectorNav.hasNext}
-              hasPrevious={inspectorNav.hasPrevious}
-              headerBadge={
-                selected ? (
-                  <StatusIndicator
-                    label={selected.current ? "Vigente" : "No vigente"}
-                    tone={selected.current ? "success" : "neutral"}
-                  />
                 ) : undefined
               }
               onNext={inspectorNav.onNext}

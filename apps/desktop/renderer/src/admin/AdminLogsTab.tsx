@@ -3,6 +3,7 @@ import {
   Button,
   StatusIndicator,
   Tabs,
+  TabsContent,
   TabsList,
   TabsTrigger,
   UniversalInspectorLayout,
@@ -199,23 +200,22 @@ export function AdminLogsTab({
   );
 
   return (
-    <div className="space-y-4">
-      <Tabs
-        onValueChange={(next) => onSubTabChange(next as "events" | "sync")}
-        value={activeSubTab}
-      >
-        <TabsList aria-label="Categorías de bitácora" variant="subtle">
-          <TabsTrigger value="events" variant="subtle">
-            Eventos del sistema ({logTotal})
-          </TabsTrigger>
-          <TabsTrigger value="sync" variant="subtle">
-            Sincronizaciones ({syncHistoryItems.length}
-            {syncHistoryHasMore ? "+" : ""})
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+    <Tabs
+      className="space-y-4"
+      onValueChange={(next) => onSubTabChange(next as "events" | "sync")}
+      value={activeSubTab}
+    >
+      <TabsList aria-label="Categorías de bitácora" variant="subtle">
+        <TabsTrigger value="events" variant="subtle">
+          Eventos del sistema ({logTotal})
+        </TabsTrigger>
+        <TabsTrigger value="sync" variant="subtle">
+          Sincronizaciones ({syncHistoryItems.length}
+          {syncHistoryHasMore ? "+" : ""})
+        </TabsTrigger>
+      </TabsList>
 
-      {activeSubTab === "events" ? (
+      <TabsContent className="mt-0" value="events">
         <UniversalMasterDetail
           inspector={
             <UniversalInspectorLayout
@@ -260,102 +260,98 @@ export function AdminLogsTab({
             totalItems={logTotal}
           />
         </UniversalMasterDetail>
-      ) : (
-        <div className="space-y-4">
-          <UniversalMasterDetail
-            inspector={
-              <UniversalInspectorLayout
-                ariaLabel={
-                  selectedSyncHistory
-                    ? `Sincronización Gen #${selectedSyncHistory.generation}`
-                    : "Detalle de sincronización"
-                }
-                hasNext={syncInspectorNav.hasNext}
-                hasPrevious={syncInspectorNav.hasPrevious}
-                headerBadge={
-                  selectedSyncHistory ? (
-                    <StatusIndicator
-                      label={formatSyncState(selectedSyncHistory.state)}
-                      tone={syncStateTone(selectedSyncHistory.state)}
-                    />
-                  ) : undefined
-                }
-                onNext={syncInspectorNav.onNext}
-                onOpenChange={(open) => {
-                  if (!open) onSelectSyncHistory(null);
-                }}
-                onPrevious={syncInspectorNav.onPrevious}
-                open={selectedSyncHistory !== null}
-                positionLabel={syncInspectorNav.positionLabel}
-                subtitle={
-                  selectedSyncHistory
-                    ? formatDateTimeLabel(selectedSyncHistory.createdAt)
-                    : undefined
-                }
-                title={
-                  selectedSyncHistory
-                    ? `Sincronización Gen #${selectedSyncHistory.generation}`
-                    : "Detalle de sincronización"
-                }
-              >
-                {selectedSyncHistory ? (
-                  <dl className="grid grid-cols-1 gap-3 text-xs">
-                    <div>
-                      <dt className="font-mono uppercase text-muted-foreground">Base</dt>
-                      <dd className="mt-1 font-mono">{selectedSyncHistory.kind}.db</dd>
-                    </div>
-                    <div>
-                      <dt className="font-mono uppercase text-muted-foreground">Operación</dt>
-                      <dd className="mt-1 font-medium">
-                        {formatSyncDirection(selectedSyncHistory.direction)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="font-mono uppercase text-muted-foreground">ETag</dt>
-                      <dd className="mt-1 break-all font-mono">{selectedSyncHistory.etag}</dd>
-                    </div>
-                    <div>
-                      <dt className="font-mono uppercase text-muted-foreground">SHA-256</dt>
-                      <dd className="mt-1 break-all font-mono">{selectedSyncHistory.sha256}</dd>
-                    </div>
-                    <div>
-                      <dt className="font-mono uppercase text-muted-foreground">ID de operación</dt>
-                      <dd className="mt-1 break-all font-mono">
-                        {selectedSyncHistory.operationId}
-                      </dd>
-                    </div>
-                  </dl>
-                ) : null}
-              </UniversalInspectorLayout>
-            }
-          >
-            <UniversalTableLayout
-              columns={syncColumns}
-              emptyMessage="Sin operaciones de sincronización registradas."
-              getRowKey={(row) => row.id}
-              onPageChange={onSyncHistoryPageChange}
-              onRowClick={onSelectSyncHistory}
-              page={safeSyncPage}
-              pageSize={SYNC_HISTORY_PAGE_SIZE}
-              rows={visibleSyncItems}
-              selectedRowKey={selectedSyncHistory?.id ?? null}
-              totalItems={syncHistoryItems.length}
-            />
-          </UniversalMasterDetail>
-          {syncHistoryHasMore && safeSyncPage === totalSyncPages ? (
-            <div className="flex justify-center">
-              <Button
-                disabled={loading}
-                onClick={onLoadMoreSyncHistory}
-                size="sm"
-                variant="secondary"
-              >
-                Cargar más historial
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      )}
-    </div>
+      </TabsContent>
+
+      <TabsContent className="mt-0 space-y-4" value="sync">
+        <UniversalMasterDetail
+          inspector={
+            <UniversalInspectorLayout
+              ariaLabel={
+                selectedSyncHistory
+                  ? `Sincronización Gen #${selectedSyncHistory.generation}`
+                  : "Detalle de sincronización"
+              }
+              hasNext={syncInspectorNav.hasNext}
+              hasPrevious={syncInspectorNav.hasPrevious}
+              headerBadge={
+                selectedSyncHistory ? (
+                  <StatusIndicator
+                    label={formatSyncState(selectedSyncHistory.state)}
+                    tone={syncStateTone(selectedSyncHistory.state)}
+                  />
+                ) : undefined
+              }
+              onNext={syncInspectorNav.onNext}
+              onOpenChange={(open) => {
+                if (!open) onSelectSyncHistory(null);
+              }}
+              onPrevious={syncInspectorNav.onPrevious}
+              open={selectedSyncHistory !== null}
+              positionLabel={syncInspectorNav.positionLabel}
+              subtitle={
+                selectedSyncHistory ? formatDateTimeLabel(selectedSyncHistory.createdAt) : undefined
+              }
+              title={
+                selectedSyncHistory
+                  ? `Sincronización Gen #${selectedSyncHistory.generation}`
+                  : "Detalle de sincronización"
+              }
+            >
+              {selectedSyncHistory ? (
+                <dl className="grid grid-cols-1 gap-3 text-xs">
+                  <div>
+                    <dt className="font-mono uppercase text-muted-foreground">Base</dt>
+                    <dd className="mt-1 font-mono">{selectedSyncHistory.kind}.db</dd>
+                  </div>
+                  <div>
+                    <dt className="font-mono uppercase text-muted-foreground">Operación</dt>
+                    <dd className="mt-1 font-medium">
+                      {formatSyncDirection(selectedSyncHistory.direction)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-mono uppercase text-muted-foreground">ETag</dt>
+                    <dd className="mt-1 break-all font-mono">{selectedSyncHistory.etag}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-mono uppercase text-muted-foreground">SHA-256</dt>
+                    <dd className="mt-1 break-all font-mono">{selectedSyncHistory.sha256}</dd>
+                  </div>
+                  <div>
+                    <dt className="font-mono uppercase text-muted-foreground">ID de operación</dt>
+                    <dd className="mt-1 break-all font-mono">{selectedSyncHistory.operationId}</dd>
+                  </div>
+                </dl>
+              ) : null}
+            </UniversalInspectorLayout>
+          }
+        >
+          <UniversalTableLayout
+            columns={syncColumns}
+            emptyMessage="Sin operaciones de sincronización registradas."
+            getRowKey={(row) => row.id}
+            onPageChange={onSyncHistoryPageChange}
+            onRowClick={onSelectSyncHistory}
+            page={safeSyncPage}
+            pageSize={SYNC_HISTORY_PAGE_SIZE}
+            rows={visibleSyncItems}
+            selectedRowKey={selectedSyncHistory?.id ?? null}
+            totalItems={syncHistoryItems.length}
+          />
+        </UniversalMasterDetail>
+        {syncHistoryHasMore && safeSyncPage === totalSyncPages ? (
+          <div className="flex justify-center">
+            <Button
+              disabled={loading}
+              onClick={onLoadMoreSyncHistory}
+              size="sm"
+              variant="secondary"
+            >
+              Cargar más historial
+            </Button>
+          </div>
+        ) : null}
+      </TabsContent>
+    </Tabs>
   );
 }

@@ -92,9 +92,9 @@ describe("directorio de sujetos pasivos", () => {
     await user.click(trigger);
     expect(screen.getByRole("complementary", { name: "Persona Uno" })).toBeVisible();
     expect(screen.getByText("Decreto Alcaldicio 100")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Ver solicitudes" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Ver viajes" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Ver donativos" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Solicitudes" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Viajes" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Donativos" })).toBeVisible();
     await user.keyboard("{Escape}");
     expect(trigger).toHaveFocus();
     expect(

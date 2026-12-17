@@ -14,7 +14,6 @@ import {
   parseExcelDate,
   parseIntegerOrNull,
 } from "./normalize.js";
-import { recalcularTrazabilidadEncomendados } from "./schema.js";
 import type { ParsedExcelCellValue } from "./types.js";
 
 export function syncSolicitudesSheet(
@@ -69,6 +68,8 @@ export function syncSolicitudesSheet(
       WHERE id_lobby = ?
     `);
 
+    const today = new Date();
+    const todayUTC = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()));
     const seenIds = new Set<number>();
     let inserts = 0;
     let updates = 0;
@@ -116,8 +117,6 @@ export function syncSolicitudesSheet(
             ? "FUERA_PLAZO"
             : "EN_PLAZO";
       } else if (deadlineDate) {
-        const today = new Date();
-        const todayUTC = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()));
         estadoCumplimientoSh =
           getChileanBusinessDaysDiff(todayUTC, deadlineDate) < 0
             ? "PENDIENTE_VENCIDA"
@@ -184,7 +183,6 @@ export function syncSolicitudesSheet(
     }
 
     db.exec("COMMIT;");
-    recalcularTrazabilidadEncomendados(db);
     return Object.freeze({ inserts, updates, skipped, deletes });
   } catch (error) {
     try {

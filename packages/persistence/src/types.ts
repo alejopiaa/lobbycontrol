@@ -945,8 +945,8 @@ export interface AlertItemRecord {
   readonly severity: AlertSeverityRecord;
   readonly message: string;
   readonly managedState: "leida" | "pospuesta" | null;
-  readonly snoozedUntil?: string | null;
-  readonly escalated?: boolean;
+  readonly snoozedUntil?: string | null | undefined;
+  readonly escalated?: boolean | undefined;
 }
 
 export interface AlertsListResultRecord {
@@ -966,7 +966,7 @@ export interface AlertMutationItemRecord {
   readonly type: AlertTypeRecord;
   readonly requestId: string;
   readonly state: AlertManagedStateRecord | null;
-  readonly snoozedUntil?: string | null;
+  readonly snoozedUntil?: string | null | undefined;
 }
 
 export interface ReportSequenceRecord {

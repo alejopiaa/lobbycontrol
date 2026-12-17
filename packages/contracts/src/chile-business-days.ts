@@ -23,6 +23,7 @@ export interface ChileHolidayMonthDay {
 const MAX_CACHED_HOLIDAY_YEARS = 512;
 const holidaysCache = new Map<number, readonly ChileHolidayMonthDay[]>();
 const holidayKeysCache = new Map<number, ReadonlySet<number>>();
+const lastBusinessDayOfMonthCache = new Map<number, number>();
 
 function encodeHolidayKey(month: number, day: number): number {
   return month * 32 + day;
@@ -238,10 +239,24 @@ export function diffIsoChileanBusinessDays(
  * @returns Fecha UTC del último día hábil del mes.
  */
 export function getLastChileanBusinessDayOfMonth(year: number, month: number): Date {
+  const cacheKey = year * 12 + month;
+  const cachedMs = Number.isSafeInteger(cacheKey)
+    ? lastBusinessDayOfMonthCache.get(cacheKey)
+    : undefined;
+  if (cachedMs !== undefined) {
+    return new Date(cachedMs);
+  }
   const date = new Date(Date.UTC(year, month + 1, 0));
   while (date.getUTCMonth() === month) {
     const dayOfWeek = date.getUTCDay();
     if (dayOfWeek !== 0 && dayOfWeek !== 6 && !isChileanHoliday(date)) {
+      if (Number.isSafeInteger(cacheKey)) {
+        if (lastBusinessDayOfMonthCache.size >= MAX_CACHED_HOLIDAY_YEARS) {
+          const oldestKey = lastBusinessDayOfMonthCache.keys().next().value;
+          if (oldestKey !== undefined) lastBusinessDayOfMonthCache.delete(oldestKey);
+        }
+        lastBusinessDayOfMonthCache.set(cacheKey, date.getTime());
+      }
       return date;
     }
     date.setUTCDate(date.getUTCDate() - 1);

@@ -9,7 +9,6 @@ import { GenerationInstaller } from "./generation-installer.js";
 import { NodeSqliteAdapter } from "./sqlite-adapter.js";
 import { SnapshotInstaller } from "./snapshot-installer.js";
 import {
-  DATABASE_NAMES,
   PersistenceError,
   type ActiveGeneration,
   type AppReconcileResultRecord,
@@ -924,12 +923,15 @@ export class PersistenceService {
     await fs.promises.mkdir(stagingDirectory, { recursive: true });
     try {
       const activeDirectory = path.join(input.rootDirectory, "generations", active.generationId);
-      const sources = {} as Record<DatabaseName, string>;
-      for (const name of DATABASE_NAMES) {
-        const candidate = path.join(stagingDirectory, `${name}.db`);
-        await this.sqlite.backup(name, path.join(activeDirectory, `${name}.db`), candidate);
-        sources[name] = candidate;
-      }
+      // Solo clona `data` y `app` porque la importación Excel no modifica `users` ni `local`.
+      const sources: Record<DatabaseName, string> = {
+        data: path.join(stagingDirectory, "data.db"),
+        users: path.join(activeDirectory, "users.db"),
+        app: path.join(stagingDirectory, "app.db"),
+        local: path.join(activeDirectory, "local.db"),
+      };
+      await this.sqlite.copyConsistent(path.join(activeDirectory, "data.db"), sources.data);
+      await this.sqlite.copyConsistent(path.join(activeDirectory, "app.db"), sources.app);
 
       const stats = importExcelIntoStagingDatabases(
         sources.data,

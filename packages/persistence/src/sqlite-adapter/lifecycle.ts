@@ -43,9 +43,10 @@ export function migrateDatabase(
   assertFileLimit(file, conn.limits);
   const handle = conn.openReadWrite(file);
   try {
-    inspectOpenDatabase(handle, database, file, startedAt, conn.limits);
+    const initialHealth = inspectOpenDatabase(handle, database, file, startedAt, conn.limits);
     const available = migrationsFor(database);
     let current = scalarNumber(handle, "PRAGMA user_version");
+    let appliedMigrations = false;
     if (current > available.length) {
       throw new PersistenceError(
         "UPDATE_REQUIRED",
@@ -67,12 +68,46 @@ export function migrateDatabase(
         throw error;
       }
       current = migration.version;
+      appliedMigrations = true;
       assertWithinDeadline(startedAt, conn.limits);
     }
-    return inspectOpenDatabase(handle, database, file, startedAt, conn.limits);
+    return appliedMigrations
+      ? inspectOpenDatabase(handle, database, file, startedAt, conn.limits)
+      : initialHealth;
   } finally {
     handle.close();
   }
+}
+
+/**
+ * Clona una base SQLite activa incluyendo páginas confirmadas en WAL sin ejecutar verificaciones lógicas duplicadas.
+ *
+ * @param conn - Gestor de conexiones y cuotas de persistencia.
+ * @param source - Ruta a la base de origen.
+ * @param destination - Ruta nueva donde se escribirá el respaldo consistente.
+ */
+export async function copyDatabaseConsistent(
+  conn: SqliteConnectionManager,
+  source: string,
+  destination: string,
+): Promise<void> {
+  const startedAt = Date.now();
+  if (fs.existsSync(destination)) {
+    throw new PersistenceError("BACKUP_EXISTS", "El destino del respaldo ya existe.");
+  }
+  assertFileLimit(source, conn.limits);
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  const handle = new DatabaseSync(source, { readOnly: true });
+  try {
+    await backup(handle, destination, { rate: 1000 });
+  } catch (error) {
+    if (fs.existsSync(destination)) fs.rmSync(destination, { force: true });
+    throw error;
+  } finally {
+    handle.close();
+  }
+  assertWithinDeadline(startedAt, conn.limits);
+  assertFileLimit(destination, conn.limits);
 }
 
 export async function backupDatabase(
@@ -89,7 +124,7 @@ export async function backupDatabase(
   const sourceHealth = inspectDatabase(conn, database, source);
   const handle = new DatabaseSync(source, { readOnly: true });
   try {
-    await backup(handle, destination, { rate: 100 });
+    await backup(handle, destination, { rate: 1000 });
   } catch (error) {
     if (fs.existsSync(destination)) fs.rmSync(destination, { force: true });
     throw error;

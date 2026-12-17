@@ -11,6 +11,7 @@ import {
 } from "./types.js";
 
 function decodeXmlEntities(value: string): string {
+  if (!value.includes("&")) return value;
   return value
     .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex: string) =>
       String.fromCodePoint(Number.parseInt(hex, 16)),
@@ -24,18 +25,36 @@ function decodeXmlEntities(value: string): string {
 }
 
 function columnLettersToIndex(cellRef: string): number {
-  const match = /^([A-Za-z]+)/.exec(cellRef);
-  if (!match?.[1]) return -1;
-  const letters = match[1].toUpperCase();
   let index = 0;
-  for (let i = 0; i < letters.length; i += 1) {
-    index = index * 26 + (letters.charCodeAt(i) - 64);
+  let count = 0;
+  for (let i = 0; i < cellRef.length; i += 1) {
+    const code = cellRef.charCodeAt(i);
+    if (code >= 65 && code <= 90) {
+      index = index * 26 + (code - 64);
+      count += 1;
+    } else if (code >= 97 && code <= 122) {
+      index = index * 26 + (code - 96);
+      count += 1;
+    } else {
+      break;
+    }
   }
-  return index - 1;
+  return count > 0 ? index - 1 : -1;
 }
 
-// Extrae entradas XML/RELS del contenedor ZIP aplicando topes contra zip-bomb y validando firmas estructurales.
-function extractZipEntries(buffer: Buffer): Map<string, string> {
+interface ZipEntryMeta {
+  readonly compressionMethod: number;
+  readonly compressedSize: number;
+  readonly uncompressedSize: number;
+  readonly localHeaderOffset: number;
+}
+
+interface ZipXmlReader {
+  readEntry(entryPath: string): string | undefined;
+}
+
+// Indexa el directorio central ZIP sin descomprimir estilos ni hojas omitidas hasta su lectura efectiva.
+function createZipXmlReader(buffer: Buffer): ZipXmlReader {
   if (buffer.length < 22 || buffer.readUInt32LE(0) !== 0x04034b50) {
     throw new PersistenceError(
       "IMPORT_INVALID",
@@ -60,9 +79,8 @@ function extractZipEntries(buffer: Buffer): Map<string, string> {
 
   const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
   const centralDirOffset = buffer.readUInt32LE(eocdOffset + 16);
-  const entries = new Map<string, string>();
+  const entriesMeta = new Map<string, ZipEntryMeta>();
   let cursor = centralDirOffset;
-  let totalUncompressedBytes = 0;
 
   for (let i = 0; i < totalEntries; i += 1) {
     if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== 0x02014b50) {
@@ -81,16 +99,14 @@ function extractZipEntries(buffer: Buffer): Map<string, string> {
     const entryName = buffer
       .subarray(cursor + 46, cursor + 46 + nameLen)
       .toString("utf8")
-      .replaceAll("\\", "/");
+      .replaceAll("\\", "/")
+      .replace(/^\/+/, "");
     cursor += 46 + nameLen + extraLen + commentLen;
 
     if (!entryName.endsWith(".xml") && !entryName.endsWith(".rels")) {
       continue;
     }
-    if (
-      uncompressedSize > MAX_UNCOMPRESSED_ENTRY_BYTES ||
-      totalUncompressedBytes + uncompressedSize > MAX_EXCEL_IMPORT_BYTES * 2
-    ) {
+    if (uncompressedSize > MAX_UNCOMPRESSED_ENTRY_BYTES) {
       throw new PersistenceError(
         "IMPORT_INVALID",
         "El libro Excel excede el límite de descompresión permitido.",
@@ -105,55 +121,83 @@ function extractZipEntries(buffer: Buffer): Map<string, string> {
         "Cabecera local ZIP inválida en el libro Excel.",
       );
     }
-    const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
-    const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
-    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
-    const dataEnd = dataStart + compressedSize;
-    if (dataEnd > buffer.length) {
-      throw new PersistenceError("IMPORT_INVALID", "Datos truncados dentro del contenedor Excel.");
-    }
-    const compressedSlice = buffer.subarray(dataStart, dataEnd);
-    let contentBuffer: Buffer;
-    const remainingBudget = MAX_EXCEL_IMPORT_BYTES * 2 - totalUncompressedBytes;
-    if (remainingBudget <= 0) {
-      throw new PersistenceError(
-        "IMPORT_INVALID",
-        "El libro Excel excede el límite de descompresión permitido.",
-      );
-    }
-    if (compressionMethod === 0) {
-      contentBuffer = compressedSlice;
-    } else if (compressionMethod === 8) {
-      try {
-        contentBuffer = zlib.inflateRawSync(compressedSlice, {
-          maxOutputLength: Math.min(MAX_UNCOMPRESSED_ENTRY_BYTES, remainingBudget),
-        });
-      } catch {
-        throw new PersistenceError(
-          "IMPORT_INVALID",
-          "No fue posible descomprimir el contenido interno del archivo Excel (.xlsx).",
-        );
-      }
-    } else {
-      throw new PersistenceError(
-        "IMPORT_INVALID",
-        "Método de compresión ZIP no soportado en el libro Excel.",
-      );
-    }
-    if (
-      contentBuffer.length > MAX_UNCOMPRESSED_ENTRY_BYTES ||
-      totalUncompressedBytes + contentBuffer.length > MAX_EXCEL_IMPORT_BYTES * 2
-    ) {
-      throw new PersistenceError(
-        "IMPORT_INVALID",
-        "El libro Excel excede el límite de descompresión permitido.",
-      );
-    }
-    totalUncompressedBytes += contentBuffer.length;
-    entries.set(entryName.replace(/^\/+/, ""), contentBuffer.toString("utf8"));
+    entriesMeta.set(entryName, {
+      compressionMethod,
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+    });
   }
 
-  return entries;
+  let totalUncompressedBytes = 0;
+
+  return {
+    readEntry(entryPath: string): string | undefined {
+      const normalizedPath = entryPath.replace(/^\/+/, "");
+      const meta = entriesMeta.get(normalizedPath);
+      if (!meta) return undefined;
+
+      if (
+        meta.uncompressedSize > MAX_UNCOMPRESSED_ENTRY_BYTES ||
+        totalUncompressedBytes + meta.uncompressedSize > MAX_EXCEL_IMPORT_BYTES * 2
+      ) {
+        throw new PersistenceError(
+          "IMPORT_INVALID",
+          "El libro Excel excede el límite de descompresión permitido.",
+        );
+      }
+
+      const localNameLen = buffer.readUInt16LE(meta.localHeaderOffset + 26);
+      const localExtraLen = buffer.readUInt16LE(meta.localHeaderOffset + 28);
+      const dataStart = meta.localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const dataEnd = dataStart + meta.compressedSize;
+      if (dataEnd > buffer.length) {
+        throw new PersistenceError(
+          "IMPORT_INVALID",
+          "Datos truncados dentro del contenedor Excel.",
+        );
+      }
+      const compressedSlice = buffer.subarray(dataStart, dataEnd);
+      const remainingBudget = MAX_EXCEL_IMPORT_BYTES * 2 - totalUncompressedBytes;
+      if (remainingBudget <= 0) {
+        throw new PersistenceError(
+          "IMPORT_INVALID",
+          "El libro Excel excede el límite de descompresión permitido.",
+        );
+      }
+      let contentBuffer: Buffer;
+      if (meta.compressionMethod === 0) {
+        contentBuffer = compressedSlice;
+      } else if (meta.compressionMethod === 8) {
+        try {
+          contentBuffer = zlib.inflateRawSync(compressedSlice, {
+            maxOutputLength: Math.min(MAX_UNCOMPRESSED_ENTRY_BYTES, remainingBudget),
+          });
+        } catch {
+          throw new PersistenceError(
+            "IMPORT_INVALID",
+            "No fue posible descomprimir el contenido interno del archivo Excel (.xlsx).",
+          );
+        }
+      } else {
+        throw new PersistenceError(
+          "IMPORT_INVALID",
+          "Método de compresión ZIP no soportado en el libro Excel.",
+        );
+      }
+      if (
+        contentBuffer.length > MAX_UNCOMPRESSED_ENTRY_BYTES ||
+        totalUncompressedBytes + contentBuffer.length > MAX_EXCEL_IMPORT_BYTES * 2
+      ) {
+        throw new PersistenceError(
+          "IMPORT_INVALID",
+          "El libro Excel excede el límite de descompresión permitido.",
+        );
+      }
+      totalUncompressedBytes += contentBuffer.length;
+      return contentBuffer.toString("utf8");
+    },
+  };
 }
 
 function parseSharedStrings(xml: string | undefined): readonly string[] {
@@ -162,8 +206,11 @@ function parseSharedStrings(xml: string | undefined): readonly string[] {
   const siRegex = /<(?:\w+:)?si\b[^>]*>([\s\S]*?)<\/(?:\w+:)?si>/g;
   let siMatch: RegExpExecArray | null;
   while ((siMatch = siRegex.exec(xml)) !== null) {
-    // Retira anotaciones fonéticas <rPh> antes de concatenar los nodos visibles <t>.
-    const inner = (siMatch[1] ?? "").replace(/<(?:\w+:)?rPh\b[^>]*>[\s\S]*?<\/(?:\w+:)?rPh>/g, "");
+    const rawInner = siMatch[1] ?? "";
+    // Retira anotaciones fonéticas <rPh> solo cuando aparecen antes de concatenar los nodos <t>.
+    const inner = rawInner.includes("rPh")
+      ? rawInner.replace(/<(?:\w+:)?rPh\b[^>]*>[\s\S]*?<\/(?:\w+:)?rPh>/g, "")
+      : rawInner;
     const tRegex = /<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g;
     let tMatch: RegExpExecArray | null;
     let text = "";
@@ -188,6 +235,31 @@ function parseXmlAttributes(tagHeader: string): Record<string, string> {
   return attrs;
 }
 
+function extractSimpleXmlAttr(tagHeader: string, attrName: string): string | undefined {
+  const doublePrefix = ` ${attrName}="`;
+  const doubleStart = tagHeader.indexOf(doublePrefix);
+  if (doubleStart >= 0) {
+    const valStart = doubleStart + doublePrefix.length;
+    const valEnd = tagHeader.indexOf('"', valStart);
+    if (valEnd >= 0) {
+      return decodeXmlEntities(tagHeader.slice(valStart, valEnd));
+    }
+  }
+  const singlePrefix = ` ${attrName}='`;
+  const singleStart = tagHeader.indexOf(singlePrefix);
+  if (singleStart >= 0) {
+    const valStart = singleStart + singlePrefix.length;
+    const valEnd = tagHeader.indexOf("'", valStart);
+    if (valEnd >= 0) {
+      return decodeXmlEntities(tagHeader.slice(valStart, valEnd));
+    }
+  }
+  if (tagHeader.includes("\t") || tagHeader.includes("\n") || tagHeader.includes("\r")) {
+    return parseXmlAttributes(tagHeader)[attrName];
+  }
+  return undefined;
+}
+
 function parseWorksheetXml(
   sheetName: string,
   xml: string,
@@ -205,17 +277,20 @@ function parseWorksheetXml(
     let fallbackColIndex = 0;
 
     while ((cellMatch = cellRegex.exec(rowInner)) !== null) {
-      const attrs = parseXmlAttributes(cellMatch[1] ?? "");
+      const tagHeader = cellMatch[1] ?? "";
       const cellBody = cellMatch[2] ?? "";
-      const refIndex = attrs["r"] ? columnLettersToIndex(attrs["r"]) : -1;
+      const refAttr = extractSimpleXmlAttr(tagHeader, "r");
+      const refIndex = refAttr ? columnLettersToIndex(refAttr) : -1;
       const colIndex = refIndex >= 0 ? refIndex : fallbackColIndex;
       fallbackColIndex = colIndex + 1;
 
-      const cellType = attrs["t"] ?? "";
+      const cellType = extractSimpleXmlAttr(tagHeader, "t") ?? "";
       let value: ParsedExcelCellValue = null;
 
       if (cellType === "inlineStr") {
-        const cleanedBody = cellBody.replace(/<(?:\w+:)?rPh\b[^>]*>[\s\S]*?<\/(?:\w+:)?rPh>/g, "");
+        const cleanedBody = cellBody.includes("rPh")
+          ? cellBody.replace(/<(?:\w+:)?rPh\b[^>]*>[\s\S]*?<\/(?:\w+:)?rPh>/g, "")
+          : cellBody;
         const tRegex = /<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/g;
         let tMatch: RegExpExecArray | null;
         let text = "";
@@ -223,9 +298,18 @@ function parseWorksheetXml(
           text += decodeXmlEntities(tMatch[1] ?? "");
         }
         value = text;
-      } else {
-        const vMatch = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(cellBody);
-        const rawText = vMatch?.[1] !== undefined ? decodeXmlEntities(vMatch[1]) : null;
+      } else if (cellBody !== "") {
+        let rawText: string | null = null;
+        const vStart = cellBody.indexOf("<v>");
+        if (vStart >= 0) {
+          const vEnd = cellBody.indexOf("</v>", vStart + 3);
+          if (vEnd >= 0) {
+            rawText = decodeXmlEntities(cellBody.slice(vStart + 3, vEnd));
+          }
+        } else {
+          const vMatch = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(cellBody);
+          rawText = vMatch?.[1] !== undefined ? decodeXmlEntities(vMatch[1]) : null;
+        }
         if (rawText !== null) {
           if (cellType === "s") {
             const strIdx = Number.parseInt(rawText, 10);
@@ -271,7 +355,7 @@ function parseWorksheetXml(
       record[headerName] = cellVal;
     }
     if (hasValue) {
-      rows.push(Object.freeze(record));
+      rows.push(record);
     }
   }
 
@@ -313,8 +397,8 @@ export function readExcelWorkbookFile(filePath: string): ParsedExcelWorkbook {
   }
 
   const buffer = fs.readFileSync(filePath);
-  const entries = extractZipEntries(buffer);
-  const workbookXml = entries.get("xl/workbook.xml");
+  const zipReader = createZipXmlReader(buffer);
+  const workbookXml = zipReader.readEntry("xl/workbook.xml");
   if (!workbookXml) {
     throw new PersistenceError(
       "IMPORT_INVALID",
@@ -322,7 +406,7 @@ export function readExcelWorkbookFile(filePath: string): ParsedExcelWorkbook {
     );
   }
 
-  const relsXml = entries.get("xl/_rels/workbook.xml.rels") ?? "";
+  const relsXml = zipReader.readEntry("xl/_rels/workbook.xml.rels") ?? "";
   const relTargetById = new Map<string, string>();
   const relRegex = /<(?:\w+:)?Relationship\b([^>]*?)\/?>/g;
   let relMatch: RegExpExecArray | null;
@@ -336,7 +420,7 @@ export function readExcelWorkbookFile(filePath: string): ParsedExcelWorkbook {
     }
   }
 
-  const sharedStrings = parseSharedStrings(entries.get("xl/sharedStrings.xml"));
+  const sharedStrings = parseSharedStrings(zipReader.readEntry("xl/sharedStrings.xml"));
   const sheetNames: string[] = [];
   const sheets: Record<string, ParsedExcelSheet> = {};
   const sheetRegex = /<(?:\w+:)?sheet\b([^>]*?)\/?>/g;
@@ -355,7 +439,7 @@ export function readExcelWorkbookFile(filePath: string): ParsedExcelWorkbook {
     const targetPath =
       (relId ? relTargetById.get(relId) : undefined) ?? `xl/worksheets/sheet${fallbackIndex}.xml`;
     fallbackIndex += 1;
-    const worksheetXml = entries.get(targetPath);
+    const worksheetXml = zipReader.readEntry(targetPath);
     if (!worksheetXml) {
       continue;
     }

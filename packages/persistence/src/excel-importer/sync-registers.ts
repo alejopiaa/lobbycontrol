@@ -9,13 +9,28 @@ import {
   parseIntegerOrNull,
   parseMonto,
 } from "./normalize.js";
-import { rebuildActiveSujetoIdsTable } from "./schema.js";
 import type { ParsedExcelCellValue } from "./types.js";
 
 export function syncSujetosPasivosSheet(
   db: DatabaseSync,
   rows: readonly Readonly<Record<string, ParsedExcelCellValue>>[],
 ): SheetImportStatsRecord {
+  const currentSheetHash = computeSheetHash(rows);
+  const meta = db
+    .prepare("SELECT sheet_hash, row_count FROM _sync_sheets_metadata WHERE sheet_name = 'SPH'")
+    .get() as { sheet_hash?: string; row_count?: number } | undefined;
+  const countRow = db.prepare("SELECT COUNT(*) AS count FROM sujetos_pasivos_sph").get() as
+    { count?: number } | undefined;
+  const dbCount = Number(countRow?.count ?? 0);
+
+  if (
+    meta?.sheet_hash === currentSheetHash &&
+    Number(meta.row_count ?? -1) === dbCount &&
+    dbCount > 0
+  ) {
+    return Object.freeze({ inserts: 0, updates: 0, skipped: rows.length, deletes: 0 });
+  }
+
   db.exec("BEGIN IMMEDIATE;");
   try {
     const existingRows = db
@@ -87,8 +102,10 @@ export function syncSujetosPasivosSheet(
       }
     }
 
+    db.prepare(
+      "INSERT OR REPLACE INTO _sync_sheets_metadata (sheet_name, sheet_hash, last_sync, row_count) VALUES ('SPH', ?, ?, ?)",
+    ).run(currentSheetHash, new Date().toISOString(), seenIds.size);
     db.exec("COMMIT;");
-    rebuildActiveSujetoIdsTable(db);
     return Object.freeze({ inserts, updates, skipped, deletes });
   } catch (error) {
     try {

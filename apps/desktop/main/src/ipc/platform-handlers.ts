@@ -1638,6 +1638,31 @@ async function stageAndPublishSnapshot(
   }
 }
 
+async function stageFileAndPublishSnapshot(
+  kind: "data" | "users",
+  sourceFile: string,
+  operationId: string,
+  signal: AbortSignal,
+  markCommitted: () => void,
+) {
+  const runtime = getServiceRuntime();
+  const stagedFile = path.join(runtime.persistenceRoot, "staging", kind, `${operationId}.db`);
+  await fs.promises.mkdir(path.dirname(stagedFile), { recursive: true });
+  try {
+    // Copia directa sobre snapshot recién instalado e íntegro sin repetir escaneos lógicos en SQLite.
+    await fs.promises.copyFile(sourceFile, stagedFile);
+    return await runtime.publication.publishSnapshot(
+      kind,
+      stagedFile,
+      operationId,
+      signal,
+      markCommitted,
+    );
+  } finally {
+    await fs.promises.rm(stagedFile, { force: true }).catch(() => undefined);
+  }
+}
+
 const publishSnapshot =
   (kind: "data" | "users"): OperationHandler =>
   async (context) => {
@@ -1919,8 +1944,22 @@ const dataImport: OperationHandler = async (context, payload) => {
       const credStatus = await runtime.publication.credentialStatus().catch(() => null);
       if (credStatus?.credentialReady) {
         try {
-          await stageAndPublishSnapshot("data", context.requestId, context.signal, () =>
-            context.markCommitted(),
+          const installedGenerationId =
+            typeof raw.generationId === "string" && raw.generationId.length > 0
+              ? raw.generationId
+              : generationId;
+          const installedDataFile = path.join(
+            runtime.persistenceRoot,
+            "generations",
+            installedGenerationId,
+            "data.db",
+          );
+          await stageFileAndPublishSnapshot(
+            "data",
+            installedDataFile,
+            context.requestId,
+            context.signal,
+            () => context.markCommitted(),
           );
         } catch (publishError) {
           const publishMessage =

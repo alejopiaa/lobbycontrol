@@ -43,6 +43,7 @@ import {
 } from "./sqlite-adapter/identity.js";
 import {
   backupDatabase,
+  copyDatabaseConsistent,
   inspectDatabase,
   migrateDatabase,
   recordSynchronization,
@@ -153,6 +154,10 @@ export class NodeSqliteAdapter {
     destination: string,
   ): Promise<BackupReceipt> {
     return backupDatabase(this.conn, database, source, destination);
+  }
+
+  public copyConsistent(source: string, destination: string): Promise<void> {
+    return copyDatabaseConsistent(this.conn, source, destination);
   }
 
   /**

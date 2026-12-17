@@ -98,10 +98,15 @@ export function parseIntegerOrNull(val: ParsedExcelCellValue): number | null {
 }
 
 export function calculateHashFromValues(valuesArray: readonly unknown[]): string {
-  const normalized = valuesArray.map((v) =>
-    v === null || v === undefined ? "" : String(v).trim(),
-  );
-  return crypto.createHash("md5").update(normalized.join("|")).digest("hex");
+  const hash = crypto.createHash("md5");
+  for (let i = 0; i < valuesArray.length; i += 1) {
+    if (i > 0) hash.update("|");
+    const v = valuesArray[i];
+    if (v !== null && v !== undefined) {
+      hash.update(typeof v === "string" ? v.trim() : String(v).trim());
+    }
+  }
+  return hash.digest("hex");
 }
 
 export function computeSheetHash(rows: readonly unknown[]): string {

@@ -167,7 +167,7 @@ export class GenerationInstaller {
     const receipts = {} as Record<DatabaseName, ActiveDatabaseReceipt>;
     for (const name of DATABASE_NAMES) {
       const destination = path.join(staging, `${name}.db`);
-      await this.sqlite.backup(name, input.sources[name], destination);
+      await this.sqlite.copyConsistent(input.sources[name], destination);
       const health = this.sqlite.migrate(name, destination);
       receipts[name] = Object.freeze({ ...health, sha256: this.sqlite.sha256(destination) });
       journal = Object.freeze({
@@ -189,13 +189,31 @@ export class GenerationInstaller {
       activatedAt: new Date().toISOString(),
       databases: Object.freeze(receipts),
     });
-    writeJsonAtomic(path.join(input.rootDirectory, "active.json"), active);
+    const activeFile = path.join(input.rootDirectory, "active.json");
+    writeJsonAtomic(activeFile, active);
     this.validationCache.delete(path.resolve(input.rootDirectory));
     journal = Object.freeze({ ...journal, state: "descriptor-switched" });
     writeJsonAtomic(journalFile, journal);
     crashIf(input.crashAt, "after-switch");
     fs.rmSync(journalFile, { force: true });
     this.pruneOldGenerations(input.rootDirectory, active.generationId);
+
+    const activeFileStamp = statStamp(activeFile);
+    const databaseStamps = {} as Record<DatabaseName, string>;
+    for (const name of DATABASE_NAMES) {
+      const stamp = statStamp(path.join(target, `${name}.db`));
+      if (stamp) databaseStamps[name] = stamp;
+    }
+    if (
+      activeFileStamp &&
+      DATABASE_NAMES.every((name) => typeof databaseStamps[name] === "string")
+    ) {
+      this.validationCache.set(path.resolve(input.rootDirectory), {
+        active,
+        activeFileStamp,
+        databaseStamps: Object.freeze(databaseStamps),
+      });
+    }
     return active;
   }
 

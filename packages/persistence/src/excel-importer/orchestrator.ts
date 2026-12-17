@@ -45,7 +45,15 @@ export function importExcelIntoStagingDatabases(
   const dataDb = new DatabaseSync(dataDbPath);
   let stats: DataImportStatsRecord;
   try {
-    dataDb.exec("PRAGMA busy_timeout=30000; PRAGMA foreign_keys=ON;");
+    // Copia temporal de staging: prioriza escritura rápida en memoria y restaura PRAGMA síncrono al cerrar.
+    dataDb.exec(`
+      PRAGMA busy_timeout=30000;
+      PRAGMA foreign_keys=ON;
+      PRAGMA synchronous=OFF;
+      PRAGMA journal_mode=MEMORY;
+      PRAGMA temp_store=MEMORY;
+      PRAGMA cache_size=-32768;
+    `);
     ensureDataSchema(dataDb);
     const solicitudAceptadaMap: Record<string, number> = {};
     const sh = syncSolicitudesSheet(
@@ -60,6 +68,7 @@ export function importExcelIntoStagingDatabases(
     const sisph = syncIncorporacionesSisphSheet(dataDb, workbook.sheets["SISPH"]?.rows ?? []);
     rebuildActiveSujetoIdsTable(dataDb);
     recalcularTrazabilidadEncomendados(dataDb);
+    dataDb.exec("PRAGMA synchronous=NORMAL;");
     stats = Object.freeze({ sh, ph, sph, vh, dh, sisph });
   } finally {
     dataDb.close();

@@ -1,7 +1,7 @@
 import type { AlertsGateway } from "@lobbycontrol/application";
 import type { AlertsListResult, ReportSequence, SessionView } from "@lobbycontrol/contracts";
 import axe from "axe-core";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -170,7 +170,8 @@ describe("alertas estatutarias", () => {
       await screen.findByText(/Revisión técnica de proyecto de alumbrado público/i),
     ).toBeVisible();
     await user.type(screen.getByPlaceholderText("Folio o Sujeto Pasivo..."), "AU0022");
-    expect(screen.getByText("AU0022-101")).toBeVisible();
+    expect(within(screen.getByRole("table")).getByText("AU0022-101")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "AU0022-101" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Marcar leída AU0022-101" }));
     await user.click(screen.getByRole("tab", { name: /Leídas/i }));

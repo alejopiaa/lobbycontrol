@@ -101,7 +101,7 @@ describe("persistencia aislable", () => {
       expect(sha256(sources[name])).toBe(before[name]);
       expect(service[name].inspect(rootDirectory)).toMatchObject({
         database: name,
-        userVersion: name === "local" ? 2 : 1,
+        userVersion: name === "local" ? 3 : 1,
         integrity: "ok",
         foreignKeys: "ok",
       });
